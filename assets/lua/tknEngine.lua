@@ -149,7 +149,7 @@ function tknEngine.stop(pTknGfxContext)
 
     game.stop()
 
-    tkn.tknWaitRenderFence(pTknGfxContext)
+    tkn.tknWaitGfxRenderFence(pTknGfxContext)
     game.stopGfx(pTknGfxContext)
 
     transformSystem.teardown()
@@ -180,7 +180,7 @@ function tknEngine.update(pTknGfxContext, width, height)
     cameraSystem.update(pTknGfxContext, width, height)
     updateGlobalMaterial(pTknGfxContext, tknEngine.camera, 0, tknEngine.frameCount, width, height)
     updateDeferredGeometrySubpassMaterial(pTknGfxContext, tknEngine.camera, width, height, 1.3 / tknEngine.voxelPerMeter)
-    tkn.tknWaitRenderFence(pTknGfxContext)
+    tkn.tknWaitGfxRenderFence(pTknGfxContext)
     local shouldQuit = game.updateGfx(pTknGfxContext, width, height)
     ui.update(pTknGfxContext, width, height)
     tknScrollViewWidget.update()

@@ -1693,7 +1693,7 @@ static int luaLoadTknChar(lua_State *pLuaState)
     }
 }
 
-static int luaWaitRenderFence(lua_State *pLuaState)
+static int luaWaitGfxRenderFence(lua_State *pLuaState)
 {
     TknGfxContext *pTknGfxContext = (TknGfxContext *)lua_touserdata(pLuaState, -1);
     tknWaitGfxRenderFence(pTknGfxContext);
@@ -1942,7 +1942,7 @@ void bindFunctions(lua_State *pLuaState)
         {"tknDestroyTknFontPtr", luaDestroyTknFontPtr},
         {"tknFlushTknFontPtr", luaFlushTknFontPtr},
         {"tknLoadChar", luaLoadTknChar},
-        {"tknWaitRenderFence", luaWaitRenderFence},
+        {"tknWaitGfxRenderFence", luaWaitGfxRenderFence},
         {"tknBeginRenderPassPtr", luaBeginRenderPassPtr},
         {"tknEndRenderPassPtr", luaEndRenderPassPtr},
         {"tknNextSubpassPtr", luaNextSubpassPtr},

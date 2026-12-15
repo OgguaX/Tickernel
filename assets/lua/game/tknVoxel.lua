@@ -497,7 +497,7 @@ function tknVoxel.readTvox(tvoxFilePath, pTknGfxContext, pivot)
         table.insert(vertices.pbr, pbr)
     end
 
-    local pTknMesh = tkn.tknCreateMeshPtrWithData(pTknGfxContext, deferredRenderPass.pVoxelVertexInputLayout, deferredRenderPass.vertexFormat, vertices, nil, nil)
+    local pTknMesh = tkn.tknCreateMeshPtrWithData(pTknGfxContext, deferredRenderPass.pVoxelVertexInputLayout, deferredRenderPass.vertexLayout, vertices, nil, nil)
 
     return pTknMesh, tvox
 end

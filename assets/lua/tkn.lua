@@ -549,11 +549,11 @@ if not tkn.tknLoadChar then
     end
 end
 
-if not tkn.tknWaitRenderFence then
+if not tkn.tknWaitGfxRenderFence then
     ---Wait for GPU render fence before modifying GPU resources
     ---@param pTknGfxContext lightuserdata Graphics context pointer
-    function tkn.tknWaitRenderFence(pTknGfxContext)
-        error("tkn.tknWaitRenderFence: C binding not loaded")
+    function tkn.tknWaitGfxRenderFence(pTknGfxContext)
+        error("tkn.tknWaitGfxRenderFence: C binding not loaded")
     end
 end
 

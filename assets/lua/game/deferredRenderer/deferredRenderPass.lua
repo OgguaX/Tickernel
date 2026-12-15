@@ -6,7 +6,7 @@ local deferredRenderPass = {}
 
 function deferredRenderPass.setup(pTknGfxContext, assetsPath, renderPassIndex, pDepthStencilAttachment, pSwapchainAttachment)
     -- Vertex format for voxel meshes
-    deferredRenderPass.vertexFormat = {{
+    deferredRenderPass.vertexLayout = {{
         name = "position",
         type = tkn.type.float,
         count = 3,
@@ -25,20 +25,20 @@ function deferredRenderPass.setup(pTknGfxContext, assetsPath, renderPassIndex, p
     }}
 
     -- Instance format for model matrices
-    deferredRenderPass.instanceFormat = {{
+    deferredRenderPass.instanceLayout = {{
         name = "model",
         type = tkn.type.float,
         count = 16,
     }}
 
-    deferredRenderPass.geometryUniformBufferFormat = {{
+    deferredRenderPass.geometryUniformBufferLayout = {{
         name = "pointSize",
         type = tkn.type.float,
         count = 1,
     }}
 
     -- Lights uniform buffer format
-    deferredRenderPass.lightsUniformBufferFormat = {{
+    deferredRenderPass.lightsUniformBufferLayout = {{
         name = "directionalLightColor",
         type = tkn.type.float,
         count = 4,
@@ -176,14 +176,14 @@ function deferredRenderPass.setup(pTknGfxContext, assetsPath, renderPassIndex, p
     deferredRenderPass.pTknRenderPass = tkn.tknCreateRenderPassPtr(pTknGfxContext, vkAttachmentDescriptions, pAttachments, vkClearValues, vkSubpassDescriptions, spvPathsArray, vkSubpassDependencies, renderPassIndex)
 
     -- Create vertex input layouts
-    deferredRenderPass.pVoxelVertexInputLayout = tkn.tknCreateVertexInputLayoutPtr(pTknGfxContext, deferredRenderPass.vertexFormat)
-    deferredRenderPass.pInstanceVertexInputLayout = tkn.tknCreateVertexInputLayoutPtr(pTknGfxContext, deferredRenderPass.instanceFormat)
+    deferredRenderPass.pVoxelVertexInputLayout = tkn.tknCreateVertexInputLayoutPtr(pTknGfxContext, deferredRenderPass.vertexLayout)
+    deferredRenderPass.pInstanceVertexInputLayout = tkn.tknCreateVertexInputLayoutPtr(pTknGfxContext, deferredRenderPass.instanceLayout)
 
     deferredRenderPass.pGeometrySubpassMaterial = tkn.tknGetSubpassMaterialPtr(pTknGfxContext, deferredRenderPass.pTknRenderPass, 0)
     local geometryUniformBuffer = {
         pointSize = 512.0,
     }
-    deferredRenderPass.pGeometryUniformBuffer = tkn.tknCreateUniformBufferPtr(pTknGfxContext, deferredRenderPass.geometryUniformBufferFormat, geometryUniformBuffer)
+    deferredRenderPass.pGeometryUniformBuffer = tkn.tknCreateUniformBufferPtr(pTknGfxContext, deferredRenderPass.geometryUniformBufferLayout, geometryUniformBuffer)
     local geometryInputBindings = {{
         vkDescriptorType = vulkan.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
         pTknUniformBuffer = deferredRenderPass.pGeometryUniformBuffer,
@@ -205,7 +205,7 @@ function deferredRenderPass.setup(pTknGfxContext, assetsPath, renderPassIndex, p
     for i = cur + 1, desiredCount do
         table.insert(lightsUniformBuffer.pointLights, 0.0)
     end
-    deferredRenderPass.pLightsUniformBuffer = tkn.tknCreateUniformBufferPtr(pTknGfxContext, deferredRenderPass.lightsUniformBufferFormat, lightsUniformBuffer)
+    deferredRenderPass.pLightsUniformBuffer = tkn.tknCreateUniformBufferPtr(pTknGfxContext, deferredRenderPass.lightsUniformBufferLayout, lightsUniformBuffer)
 
     -- Bind lights uniform buffer to lighting subpass material
     deferredRenderPass.pLightingSubpassMaterial = tkn.tknGetSubpassMaterialPtr(pTknGfxContext, deferredRenderPass.pTknRenderPass, 1)

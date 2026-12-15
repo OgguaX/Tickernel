@@ -189,9 +189,9 @@ local function updateNodeGfxRecursively(pTknGfxContext, ui, node, screenWidth, s
 
     local screenSizeDirty = screenWidth ~= ui.screenWidth or screenHeight ~= ui.screenHeight
     if node.type == "imageNode" then
-        imageNode.updateMeshPtr(pTknGfxContext, node, ui.vertexFormat, screenWidth, screenHeight, boundsDirty, screenSizeDirty)
+        imageNode.updateMeshPtr(pTknGfxContext, node, ui.vertexLayout, screenWidth, screenHeight, boundsDirty, screenSizeDirty)
     elseif node.type == "textNode" then
-        textNode.updateMeshPtr(pTknGfxContext, node, ui.vertexFormat, screenWidth, screenHeight, boundsDirty, screenSizeDirty)
+        textNode.updateMeshPtr(pTknGfxContext, node, ui.vertexLayout, screenWidth, screenHeight, boundsDirty, screenSizeDirty)
     end
 
     -- TODO Mark dirty for alphaThreshold and node's color
@@ -201,13 +201,13 @@ local function updateNodeGfxRecursively(pTknGfxContext, ui, node, screenWidth, s
     end
 
     if node.pTknInstance and instanceDirty then
-        tkn.tknUpdateInstancePtr(pTknGfxContext, node.pTknInstance, ui.instanceFormat, {
+        tkn.tknUpdateInstancePtr(pTknGfxContext, node.pTknInstance, ui.instanceLayout, {
             model = rect.model,
             color = {tkn.rgbaToAbgr(tknMath.multiplyColors(rect.color, node.color))},
             alphaThreshold = node.alphaThreshold,
         })
         if node.mask then
-            tkn.tknUpdateInstancePtr(pTknGfxContext, node.pClearMaskTknInstance, ui.instanceFormat, {
+            tkn.tknUpdateInstancePtr(pTknGfxContext, node.pClearMaskTknInstance, ui.instanceLayout, {
                 model = rect.model,
                 color = {tkn.rgbaToAbgr(colorPreset.transparent)},
                 alphaThreshold = node.alphaThreshold,
@@ -411,7 +411,7 @@ function ui.setup(pTknGfxContext, pSwapchainAttachment, pDepthStencilAttachment,
         interactableNode = "interactableNode",
     }
     -- Vertex format: position + uv (no color)
-    ui.vertexFormat = {{
+    ui.vertexLayout = {{
         name = "position",
         type = tkn.type.float,
         count = 2,
@@ -420,10 +420,10 @@ function ui.setup(pTknGfxContext, pSwapchainAttachment, pDepthStencilAttachment,
         type = tkn.type.float,
         count = 2,
     }}
-    ui.vertexFormat.pTknVertexInputLayout = tkn.tknCreateVertexInputLayoutPtr(pTknGfxContext, ui.vertexFormat)
+    ui.vertexLayout.pTknVertexInputLayout = tkn.tknCreateVertexInputLayoutPtr(pTknGfxContext, ui.vertexLayout)
 
     -- Instance format: mat3 (9 floats) + color (uint32)
-    ui.instanceFormat = {{
+    ui.instanceLayout = {{
         name = "model",
         type = tkn.type.float,
         count = 9, -- 3x3 matrix
@@ -436,9 +436,9 @@ function ui.setup(pTknGfxContext, pSwapchainAttachment, pDepthStencilAttachment,
         type = tkn.type.float,
         count = 1,
     }}
-    ui.instanceFormat.pTknVertexInputLayout = tkn.tknCreateVertexInputLayoutPtr(pTknGfxContext, ui.instanceFormat)
+    ui.instanceLayout.pTknVertexInputLayout = tkn.tknCreateVertexInputLayoutPtr(pTknGfxContext, ui.instanceLayout)
 
-    uiRenderPass.setup(pTknGfxContext, pSwapchainAttachment, pDepthStencilAttachment, assetsPath, ui.vertexFormat.pTknVertexInputLayout, ui.instanceFormat.pTknVertexInputLayout, renderPassIndex)
+    uiRenderPass.setup(pTknGfxContext, pSwapchainAttachment, pDepthStencilAttachment, assetsPath, ui.vertexLayout.pTknVertexInputLayout, ui.instanceLayout.pTknVertexInputLayout, renderPassIndex)
 
     ui.pTknSampler = tkn.tknCreateSamplerPtr(pTknGfxContext, vulkan.VK_FILTER_LINEAR, vulkan.VK_FILTER_LINEAR, vulkan.VK_SAMPLER_MIPMAP_MODE_LINEAR, vulkan.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER, vulkan.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER, vulkan.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER, 0.0, false, 0.0, 0.0, 0.0, vulkan.VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK)
     ui.renderPass = uiRenderPass
@@ -477,12 +477,12 @@ function ui.teardown(pTknGfxContext)
     ui.pTknSampler = nil
     ui.rootNode = nil
     uiRenderPass.teardown(pTknGfxContext)
-    tkn.tknDestroyVertexInputLayoutPtr(pTknGfxContext, ui.instanceFormat.pTknVertexInputLayout)
-    ui.instanceFormat.pTknVertexInputLayout = nil
-    ui.instanceFormat = nil
-    tkn.tknDestroyVertexInputLayoutPtr(pTknGfxContext, ui.vertexFormat.pTknVertexInputLayout)
-    ui.vertexFormat.pTknVertexInputLayout = nil
-    ui.vertexFormat = nil
+    tkn.tknDestroyVertexInputLayoutPtr(pTknGfxContext, ui.instanceLayout.pTknVertexInputLayout)
+    ui.instanceLayout.pTknVertexInputLayout = nil
+    ui.instanceLayout = nil
+    tkn.tknDestroyVertexInputLayoutPtr(pTknGfxContext, ui.vertexLayout.pTknVertexInputLayout)
+    ui.vertexLayout.pTknVertexInputLayout = nil
+    ui.vertexLayout = nil
     textNode.teardown()
     imageNode.teardown(pTknGfxContext)
     ui.layoutType = nil
@@ -641,7 +641,7 @@ end
 
 function ui.addImageNode(pTknGfxContext, parent, index, name, horizontal, vertical, transform, color, alphaThreshold, fitMode, image, uv, mask)
     local node = addNodeInternal(pTknGfxContext, parent, index, name, horizontal, vertical, transform);
-    imageNode.setupNode(pTknGfxContext, color, alphaThreshold, fitMode, image, uv, ui.vertexFormat, ui.instanceFormat, ui.renderPass.pImagePipeline, mask, node)
+    imageNode.setupNode(pTknGfxContext, color, alphaThreshold, fitMode, image, uv, ui.vertexLayout, ui.instanceLayout, ui.renderPass.pImagePipeline, mask, node)
     return node
 end
 
@@ -653,7 +653,7 @@ end
 
 function ui.addTextNode(pTknGfxContext, parent, index, name, horizontal, vertical, transform, textContent, font, size, color, alphaThreshold, horizontalAlign, verticalAlign, bold)
     local node = ui.addNode(pTknGfxContext, parent, index, name, horizontal, vertical, transform);
-    textNode.setupNode(pTknGfxContext, textContent, font, size, color, alphaThreshold, horizontalAlign or 0, verticalAlign or 0, bold, font.pTknMaterial, ui.vertexFormat, ui.instanceFormat, ui.renderPass.pTextPipeline, node)
+    textNode.setupNode(pTknGfxContext, textContent, font, size, color, alphaThreshold, horizontalAlign or 0, verticalAlign or 0, bold, font.pTknMaterial, ui.vertexLayout, ui.instanceLayout, ui.renderPass.pTextPipeline, node)
     return node
 end
 

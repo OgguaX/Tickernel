@@ -103,7 +103,7 @@ function structureSystem.add(pTknGfxContext, structureMap, id, x, y)
         structureMap.typeToStructures[id] = {}
         local meshPath = structureSystem.assetPath .. "/models/" .. config.name .. ".tvox"
         structureMap.typeToPTknMesh[id] = tknVoxel.readTvox(meshPath, pTknGfxContext, {0.5, 0.5, 0})
-        structureMap.typeToPInstance[id] = tkn.tknCreateInstancePtr(pTknGfxContext, deferredRenderPass.pInstanceVertexInputLayout, deferredRenderPass.instanceFormat, {})
+        structureMap.typeToPInstance[id] = tkn.tknCreateInstancePtr(pTknGfxContext, deferredRenderPass.pInstanceVertexInputLayout, deferredRenderPass.instanceLayout, {})
         structureMap.typeToPDrawCall[id] = tkn.tknCreateDrawCallPtr(pTknGfxContext, deferredRenderPass.pGeometryPipeline, deferredRenderPass.pGeometryMaterial, structureMap.typeToPTknMesh[id], structureMap.typeToPInstance[id])
     end
 
@@ -146,7 +146,7 @@ function structureSystem.updateInstances(pTknGfxContext, structureMap)
                 end
             end
         end
-        tkn.tknUpdateInstancePtr(pTknGfxContext, structureMap.typeToPInstance[type], deferredRenderPass.instanceFormat, {
+        tkn.tknUpdateInstancePtr(pTknGfxContext, structureMap.typeToPInstance[type], deferredRenderPass.instanceLayout, {
             model = model,
         })
     end

@@ -61,9 +61,9 @@ function imageNode.unloadImage(pTknGfxContext, image)
     image.path = nil
 end
 
-function imageNode.setupNode(pTknGfxContext, color, alphaThreshold, fitMode, image, uv, vertexFormat, instanceFormat, pTknPipeline, mask, node)
-    local pTknMesh = tkn.tknCreateDefaultMeshPtr(pTknGfxContext, vertexFormat, vertexFormat.pTknVertexInputLayout, 16, vulkan.VK_INDEX_TYPE_UINT16, 54)
-    local pTknInstance = tkn.tknCreateInstancePtr(pTknGfxContext, instanceFormat.pTknVertexInputLayout, instanceFormat, {
+function imageNode.setupNode(pTknGfxContext, color, alphaThreshold, fitMode, image, uv, vertexLayout, instanceLayout, pTknPipeline, mask, node)
+    local pTknMesh = tkn.tknCreateDefaultMeshPtr(pTknGfxContext, vertexLayout, vertexLayout.pTknVertexInputLayout, 16, vulkan.VK_INDEX_TYPE_UINT16, 54)
+    local pTknInstance = tkn.tknCreateInstancePtr(pTknGfxContext, instanceLayout.pTknVertexInputLayout, instanceLayout, {
         model = {1, 0, 0, 0, 1, 0, 0, 0, 1}, -- identity matrix
         color = {tkn.rgbaToAbgr(colorPreset.white)},
         alphaThreshold = alphaThreshold,
@@ -71,7 +71,7 @@ function imageNode.setupNode(pTknGfxContext, color, alphaThreshold, fitMode, ima
     local pTknDrawCall = tkn.tknCreateDrawCallPtr(pTknGfxContext, pTknPipeline, image.pTknMaterial, pTknMesh, pTknInstance)
 
     if mask then
-        node.pClearMaskTknInstance = tkn.tknCreateInstancePtr(pTknGfxContext, instanceFormat.pTknVertexInputLayout, instanceFormat, {
+        node.pClearMaskTknInstance = tkn.tknCreateInstancePtr(pTknGfxContext, instanceLayout.pTknVertexInputLayout, instanceLayout, {
             model = {1, 0, 0, 0, 1, 0, 0, 0, 1},
             color = {tkn.rgbaToAbgr(colorPreset.transparent)},
             alphaThreshold = alphaThreshold,
@@ -88,7 +88,7 @@ function imageNode.setupNode(pTknGfxContext, color, alphaThreshold, fitMode, ima
     node.pTknMesh = pTknMesh
     node.pTknInstance = pTknInstance
     node.pTknDrawCall = pTknDrawCall
-    node.instanceFormat = instanceFormat
+    node.instanceLayout = instanceLayout
     node.pTknPipeline = pTknPipeline
     node.mask = mask
 end
@@ -98,7 +98,7 @@ function imageNode.setMask(pTknGfxContext, node, mask)
         return
     else
         if mask then
-            node.pClearMaskTknInstance = tkn.tknCreateInstancePtr(pTknGfxContext, node.instanceFormat.pTknVertexInputLayout, node.instanceFormat, {
+            node.pClearMaskTknInstance = tkn.tknCreateInstancePtr(pTknGfxContext, node.instanceLayout.pTknVertexInputLayout, node.instanceLayout, {
                 model = {1, 0, 0, 0, 1, 0, 0, 0, 1},
                 color = {tkn.rgbaToAbgr(colorPreset.transparent)},
                 alphaThreshold = node.alphaThreshold,
@@ -131,7 +131,7 @@ function imageNode.teardownNode(pTknGfxContext, node)
     node.alphaThreshold = nil
 end
 
-function imageNode.updateMeshPtr(pTknGfxContext, node, vertexFormat, screenWidth, screenHeight, boundsDirty, screenSizeDirty)
+function imageNode.updateMeshPtr(pTknGfxContext, node, vertexLayout, screenWidth, screenHeight, boundsDirty, screenSizeDirty)
     assert(node.type == "imageNode", "imageNode.updateMeshPtr: node is not an imageNode")
     if boundsDirty or (screenSizeDirty and node.fitMode.type ~= imageNode.fitModeType.sliced) then
         -- print("Updating imageNode mesh for node: " .. tostring(node.name) .. ", boundsDirty: " .. tostring(boundsDirty) .. ", screenSizeDirty: " .. tostring(screenSizeDirty) .. ")")
@@ -148,7 +148,7 @@ function imageNode.updateMeshPtr(pTknGfxContext, node, vertexFormat, screenWidth
                 uv = {node.uv.u0, node.uv.v0, node.uv.u1, node.uv.v0, node.uv.u1, node.uv.v1, node.uv.u0, node.uv.v1},
             }
             local indices = {0, 1, 2, 2, 3, 0}
-            tkn.tknUpdateMeshPtr(pTknGfxContext, node.pTknMesh, vertexFormat, vertices, vulkan.VK_INDEX_TYPE_UINT16, indices)
+            tkn.tknUpdateMeshPtr(pTknGfxContext, node.pTknMesh, vertexLayout, vertices, vulkan.VK_INDEX_TYPE_UINT16, indices)
         elseif node.fitMode.type == imageNode.fitModeType.sliced then
             -- 9-slice: calculate 16 Uvs and positions based on padding and uv
             local h = node.fitMode.horizontal
@@ -229,7 +229,7 @@ function imageNode.updateMeshPtr(pTknGfxContext, node, vertexFormat, screenWidth
                     table.insert(indices, v0)
                 end
             end
-            tkn.tknUpdateMeshPtr(pTknGfxContext, node.pTknMesh, vertexFormat, vertices, vulkan.VK_INDEX_TYPE_UINT16, indices)
+            tkn.tknUpdateMeshPtr(pTknGfxContext, node.pTknMesh, vertexLayout, vertices, vulkan.VK_INDEX_TYPE_UINT16, indices)
         else
             -- Calculate Uv based on fitMode (cover/contain)
             local u0, v0, u1, v1 = node.uv.u0, node.uv.v0, node.uv.u1, node.uv.v1
@@ -258,7 +258,7 @@ function imageNode.updateMeshPtr(pTknGfxContext, node, vertexFormat, screenWidth
                     uv = {u0, v0, u1, v0, u1, v1, u0, v1},
                 }
                 local indices = {0, 1, 2, 2, 3, 0}
-                tkn.tknUpdateMeshPtr(pTknGfxContext, node.pTknMesh, vertexFormat, vertices, vulkan.VK_INDEX_TYPE_UINT16, indices)
+                tkn.tknUpdateMeshPtr(pTknGfxContext, node.pTknMesh, vertexLayout, vertices, vulkan.VK_INDEX_TYPE_UINT16, indices)
             elseif node.fitMode.type == imageNode.fitModeType.contain then
                 -- Adjust vertex positions instead of Uv for true contain
                 if imageAspect > containerAspect then
@@ -278,7 +278,7 @@ function imageNode.updateMeshPtr(pTknGfxContext, node, vertexFormat, screenWidth
                     uv = {u0, v0, u1, v0, u1, v1, u0, v1},
                 }
                 local indices = {0, 1, 2, 2, 3, 0}
-                tkn.tknUpdateMeshPtr(pTknGfxContext, node.pTknMesh, vertexFormat, vertices, vulkan.VK_INDEX_TYPE_UINT16, indices)
+                tkn.tknUpdateMeshPtr(pTknGfxContext, node.pTknMesh, vertexLayout, vertices, vulkan.VK_INDEX_TYPE_UINT16, indices)
             else
                 error("Unknown fitMode type: " .. tostring(node.fitMode.type))
             end

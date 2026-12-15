@@ -161,7 +161,7 @@ void updateTknContext(TknContext *pTknContext, VkExtent2D swapchainExtent, uint3
     lua_pushcfunction(pLuaState, errorHandler);
     lua_getglobal(pLuaState, "tknEngine");
 
-    // Call update with pTknGfxContext, width, height - Lua controls when to waitRenderFence
+    // Call update with pTknGfxContext, width, height - Lua controls when to waitGfxRenderFence
     lua_getfield(pLuaState, -1, "update");
     lua_pushlightuserdata(pLuaState, pTknGfxContext);
     lua_pushinteger(pLuaState, swapchainExtent.width);

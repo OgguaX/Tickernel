@@ -66,8 +66,8 @@ local function createBody(pTknGfxContext, seed)
         table.insert(vertices.pbr, pbr)
     end
 
-    local pTknMesh = tkn.tknCreateMeshPtrWithData(pTknGfxContext, deferredRenderPass.pVoxelVertexInputLayout, deferredRenderPass.vertexFormat, vertices, nil, nil)
-    local pTknInstance = tkn.tknCreateInstancePtr(pTknGfxContext, deferredRenderPass.pInstanceVertexInputLayout, deferredRenderPass.instanceFormat, {})
+    local pTknMesh = tkn.tknCreateMeshPtrWithData(pTknGfxContext, deferredRenderPass.pVoxelVertexInputLayout, deferredRenderPass.vertexLayout, vertices, nil, nil)
+    local pTknInstance = tkn.tknCreateInstancePtr(pTknGfxContext, deferredRenderPass.pInstanceVertexInputLayout, deferredRenderPass.instanceLayout, {})
     local pTknDrawCall = tkn.tknCreateDrawCallPtr(pTknGfxContext, deferredRenderPass.pGeometryPipeline, deferredRenderPass.pGeometryMaterial, pTknMesh, pTknInstance)
     return {
         pTknMesh = pTknMesh,
@@ -187,8 +187,8 @@ local function createMask(pTknGfxContext, seed)
         table.insert(vertices.pbr, pbr)
     end
 
-    local pTknMesh = tkn.tknCreateMeshPtrWithData(pTknGfxContext, deferredRenderPass.pVoxelVertexInputLayout, deferredRenderPass.vertexFormat, vertices, nil, nil)
-    local pTknInstance = tkn.tknCreateInstancePtr(pTknGfxContext, deferredRenderPass.pInstanceVertexInputLayout, deferredRenderPass.instanceFormat, {})
+    local pTknMesh = tkn.tknCreateMeshPtrWithData(pTknGfxContext, deferredRenderPass.pVoxelVertexInputLayout, deferredRenderPass.vertexLayout, vertices, nil, nil)
+    local pTknInstance = tkn.tknCreateInstancePtr(pTknGfxContext, deferredRenderPass.pInstanceVertexInputLayout, deferredRenderPass.instanceLayout, {})
     local pTknDrawCall = tkn.tknCreateDrawCallPtr(pTknGfxContext, deferredRenderPass.pGeometryPipeline, deferredRenderPass.pGeometryMaterial, pTknMesh, pTknInstance)
     return {
         pTknMesh = pTknMesh,
@@ -258,7 +258,7 @@ function characterSystem.updateInstances(pTknGfxContext)
         if bm then
             local bodyModel = {}
             transposeToColumnMajor(bm, bodyModel, 0)
-            tkn.tknUpdateInstancePtr(pTknGfxContext, char.body.pTknInstance, deferredRenderPass.instanceFormat, {
+            tkn.tknUpdateInstancePtr(pTknGfxContext, char.body.pTknInstance, deferredRenderPass.instanceLayout, {
                 model = bodyModel,
             })
         end
@@ -272,7 +272,7 @@ function characterSystem.updateInstances(pTknGfxContext)
             end
         end
     end
-    tkn.tknUpdateInstancePtr(pTknGfxContext, characterSystem.mask.pTknInstance, deferredRenderPass.instanceFormat, {
+    tkn.tknUpdateInstancePtr(pTknGfxContext, characterSystem.mask.pTknInstance, deferredRenderPass.instanceLayout, {
         model = maskModel,
     })
 end
