@@ -1,50 +1,48 @@
 cmake_minimum_required(VERSION 3.26)
 project(TickernelEngine LANGUAGES C)
 
-# Dependencies
-find_package(Vulkan REQUIRED)
-
-# Add subdirectories
-add_subdirectory(freetype)
-add_subdirectory(cglm)
-set(SPIRV_REFLECT_STATIC_LIB ON CACHE BOOL "Build SPIRV-Reflect static library" FORCE)
-set(SPIRV_REFLECT_EXECUTABLE OFF CACHE BOOL "Build spirv-reflect executable" FORCE)
-add_subdirectory(spirv_reflect)
-add_subdirectory(tkn)
+# Native build: tknGfx on Vulkan (tknGfx/src/vulkan) and the Lua engine. The Web version is built by web/build.sh.
+add_subdirectory(tknGfx)
 add_subdirectory(lua)
-
-# Create an umbrella target that depends on all sub-projects
 add_custom_target(${PROJECT_NAME} ALL)
-add_dependencies(${PROJECT_NAME} Tickernel TickernelLua)
+add_dependencies(${PROJECT_NAME} TickernelLua)
 
-## Compile shaders
-message(CMAKE_BINARY_DIR "${CMAKE_BINARY_DIR}")
-find_program(GLSLC glslc REQUIRED)
-set(SHADER_SOURCE_DIR ${CMAKE_SOURCE_DIR}/res/glsl)
-set(SHADER_OUTPUT_DIR ${CMAKE_SOURCE_DIR}/assets/shaders)
-file(MAKE_DIRECTORY ${SHADER_OUTPUT_DIR})
-file(GLOB_RECURSE SHADER_FILES ${SHADER_SOURCE_DIR}/*.vert ${SHADER_SOURCE_DIR}/*.frag)
-set(SPIRV_BINARIES)
-foreach(SHADER ${SHADER_FILES})
-    get_filename_component(SHADER_NAME ${SHADER} NAME)
-    set(SPIRV ${SHADER_OUTPUT_DIR}/${SHADER_NAME}.spv)
+## Compile the WGSL shaders (assets/wgslShaders) to SPIR-V (assets/spvShaders), with tools of the environment like glslc:
+## - tint, the WGSL compiler of Chrome (https://dawn.googlesource.com/dawn, src/tint), compiles one entry point per module
+## - spirv-link (Vulkan SDK) joins them, so each shader is one module holding every entry point, as on the Web
+find_program(TINT tint REQUIRED)
+find_program(SPIRV_LINK spirv-link REQUIRED)
+set(WGSL_SHADER_DIR ${CMAKE_SOURCE_DIR}/assets/wgslShaders)
+set(SPV_SHADER_DIR ${CMAKE_SOURCE_DIR}/assets/spvShaders)
+file(MAKE_DIRECTORY ${SPV_SHADER_DIR} ${CMAKE_BINARY_DIR}/shaders)
+file(GLOB WGSL_FILES CONFIGURE_DEPENDS ${WGSL_SHADER_DIR}/*.wgsl)
+set(SPIRV_FILES)
+foreach(WGSL_FILE ${WGSL_FILES})
+    get_filename_component(SHADER_NAME ${WGSL_FILE} NAME_WE)
+    # Entry points: the functions marked @vertex, @fragment or @compute
+    file(READ ${WGSL_FILE} WGSL_CODE)
+    string(REGEX MATCHALL "@(vertex|fragment|compute)[ \t\r\n]+fn[ \t]+[A-Za-z_][A-Za-z0-9_]*" ENTRY_POINT_MATCHES "${WGSL_CODE}")
+    set(ENTRY_POINT_SPIRV_FILES)
+    set(TINT_COMMANDS)
+    foreach(ENTRY_POINT_MATCH ${ENTRY_POINT_MATCHES})
+        string(REGEX REPLACE ".*fn[ \t]+" "" ENTRY_POINT "${ENTRY_POINT_MATCH}")
+        set(ENTRY_POINT_SPIRV_FILE ${CMAKE_BINARY_DIR}/shaders/${SHADER_NAME}.${ENTRY_POINT}.spv)
+        list(APPEND TINT_COMMANDS COMMAND ${TINT} --format spirv --ep ${ENTRY_POINT} -o ${ENTRY_POINT_SPIRV_FILE} ${WGSL_FILE})
+        list(APPEND ENTRY_POINT_SPIRV_FILES ${ENTRY_POINT_SPIRV_FILE})
+    endforeach()
+    set(SPIRV_FILE ${SPV_SHADER_DIR}/${SHADER_NAME}.spv)
     add_custom_command(
-        OUTPUT ${SPIRV}
-        COMMAND ${GLSLC} ${SHADER} -o ${SPIRV}
-        MAIN_DEPENDENCY ${SHADER}
+        OUTPUT ${SPIRV_FILE}
+        ${TINT_COMMANDS}
+        COMMAND ${SPIRV_LINK} --target-env vulkan1.2 -o ${SPIRV_FILE} ${ENTRY_POINT_SPIRV_FILES}
+        MAIN_DEPENDENCY ${WGSL_FILE}
         COMMENT "Compiling shader: ${SHADER_NAME}"
         VERBATIM
     )
-    list(APPEND SPIRV_BINARIES ${SPIRV})
+    list(APPEND SPIRV_FILES ${SPIRV_FILE})
 endforeach()
-
-if(SHADER_FILES)
-    add_custom_target(CompileShaders DEPENDS ${SPIRV_BINARIES})
-    add_dependencies(${PROJECT_NAME} CompileShaders)
-    message(STATUS "Shader compilation target created")
-else()
-    message(STATUS "No shaders found to compile")
-endif()
+add_custom_target(CompileShaders DEPENDS ${SPIRV_FILES})
+add_dependencies(${PROJECT_NAME} CompileShaders)
 
 ## Compress textures
 find_program(ASTCENC astcenc)
