@@ -12,37 +12,59 @@ function tknWgslReflect(code) {
     // ───────────── Tokens ─────────────
     // Every punctuation character is a token of its own: '<' '>' '=' stay apart so that templates such as
     // array<vec4<f32>> close naturally; joined tells that the next token follows with no space, for '<<' and '>>'.
+    // Characters are compared by code: only numbers and names with non-ASCII characters are read by a pattern.
     const tokens = [];
     const identifierPattern = /[\p{XID_Start}_][\p{XID_Continue}]*/uy;
     const numberPattern = /0[xX][0-9a-fA-F]*\.?[0-9a-fA-F]*(?:[pP][+-]?[0-9]+)?[fhiu]?|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fhiu]?/y;
+    // WGSL's blankspace
+    const isBlank = (character) => character === 32 || (character >= 9 && character <= 13) || character === 0x85 ||
+        character === 0x200e || character === 0x200f || character === 0x2028 || character === 0x2029;
+    const isDigit = (character) => character >= 48 && character <= 57;
+    const isAsciiNameCharacter = (character) => (character >= 97 && character <= 122) || (character >= 65 && character <= 90) ||
+        character === 95 || isDigit(character);
+    const identifierEnd = (start) => {
+        identifierPattern.lastIndex = start;
+        identifierPattern.exec(code);
+        return identifierPattern.lastIndex;
+    };
     let position = 0;
     while (position < code.length) {
-        const character = code[position];
-        if (/\s/.test(character)) {
+        const character = code.charCodeAt(position);
+        const nextCharacter = code.charCodeAt(position + 1); // NaN at the end
+        if (isBlank(character)) {
             position++;
-        } else if (code.startsWith('//', position)) {
-            while (position < code.length && code[position] !== '\n') position++;
-        } else if (code.startsWith('/*', position)) {
-            let depth = 0;
-            do {
-                if (code.startsWith('/*', position)) { depth++; position += 2; }
-                else if (code.startsWith('*/', position)) { depth--; position += 2; }
+        } else if (character === 47 && nextCharacter === 47) { // //
+            position = code.indexOf('\n', position);
+            if (position < 0) position = code.length;
+        } else if (character === 47 && nextCharacter === 42) { // /*, which nests
+            let depth = 1;
+            position += 2;
+            while (depth > 0) {
+                const commentCharacter = code.charCodeAt(position);
+                const nextCommentCharacter = code.charCodeAt(position + 1);
+                if (commentCharacter === 47 && nextCommentCharacter === 42) { depth++; position += 2; }
+                else if (commentCharacter === 42 && nextCommentCharacter === 47) { depth--; position += 2; }
                 else position++;
-            } while (depth > 0);
+            }
         } else {
-            let text = character;
-            let kind = 'punctuation';
-            identifierPattern.lastIndex = position;
-            numberPattern.lastIndex = position;
-            const identifier = identifierPattern.exec(code);
-            const number = /[0-9.]/.test(character) && numberPattern.exec(code);
-            if (identifier) { text = identifier[0]; kind = 'identifier'; }
-            else if (number && number[0] !== '.') { text = number[0]; kind = 'number'; }
-            else if (code.startsWith('->', position)) text = '->';
-            position += text.length;
-            tokens.push({ text, kind, joined: false });
+            const start = position;
+            let kind = 'identifier';
+            if (isDigit(character) || (character === 46 && isDigit(nextCharacter))) {
+                numberPattern.lastIndex = start;
+                numberPattern.exec(code);
+                position = numberPattern.lastIndex;
+                kind = 'number';
+            } else if (isAsciiNameCharacter(character)) {
+                do position++; while (isAsciiNameCharacter(code.charCodeAt(position)));
+                if (code.charCodeAt(position) >= 128) position = identifierEnd(start);
+            } else if (character >= 128) { // Outside comments, valid WGSL has non-ASCII characters only in names
+                position = identifierEnd(start);
+            } else {
+                position += character === 45 && nextCharacter === 62 ? 2 : 1; // '->' or one character
+                kind = 'punctuation';
+            }
+            tokens.push({ text: code.slice(start, position), kind, joined: position < code.length && !isBlank(code.charCodeAt(position)) });
         }
-        if (tokens.length > 0 && position < code.length && !/\s/.test(code[position])) tokens[tokens.length - 1].joined = true;
     }
 
     // ───────────── Module-scope declarations ─────────────
@@ -353,16 +375,21 @@ function tknWgslReflect(code) {
         }
         return references;
     };
+    const functionReferences = new Map(); // Each function's references, read once for every entry point that calls it
     const usedVariables = (name, visited = new Set()) => {
         if (visited.has(name)) return visited;
         visited.add(name);
-        if (functions.has(name)) for (const reference of referencesOf(functions.get(name))) usedVariables(reference, visited);
+        if (functions.has(name)) {
+            if (!functionReferences.has(name)) functionReferences.set(name, referencesOf(functions.get(name)));
+            for (const reference of functionReferences.get(name)) usedVariables(reference, visited);
+        }
         return visited;
     };
 
     // ───────────── Entry points ─────────────
     const stages = ['vertex', 'fragment', 'compute'];
     const entryPoints = [];
+    const variableBindings = new Map(); // Each binding, described once for every entry point that uses it
     for (const [name, fn] of functions) {
         const stage = stages.find((candidate) => candidate in fn.attributes);
         if (!stage) continue;
@@ -380,7 +407,9 @@ function tknWgslReflect(code) {
         const bindings = [];
         for (const used of usedVariables(name)) {
             const variable = variables.get(used);
-            if (variable?.attributes.binding) bindings.push(describeBinding(variable));
+            if (!variable?.attributes.binding) continue;
+            if (!variableBindings.has(used)) variableBindings.set(used, describeBinding(variable));
+            bindings.push(variableBindings.get(used));
         }
         entryPoints.push({ name, stage, inputLocations, bindings });
     }
