@@ -49,9 +49,7 @@ function main.start(pTknGfx, assetsPath)
     main.pAlbedoAttachment = tkn.tknCreateAttachmentPtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_RGBA8_UNORM)
     main.pNormalAttachment = tkn.tknCreateAttachmentPtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_RGBA16_FLOAT)
     main.pSwapchainAttachment = tkn.tknGetSwapchainAttachmentPtr(pTknGfx)
-    main.pTriangleMesh = tkn.tknCreateMeshPtr(pTknGfx,
-        packGeometryVertex(0.0, 0.7, 1.0, 0.3, 0.3) .. packGeometryVertex(-0.7, -0.6, 0.3, 1.0, 0.3) .. packGeometryVertex(0.7, -0.6, 0.3, 0.3, 1.0),
-        tkn.TKN_INDEX_FORMAT_UINT16, string.pack("<I2I2I2", 0, 1, 2), 3)
+    main.pTriangleMesh = tkn.tknCreateMeshPtr(pTknGfx, packGeometryVertex(0.0, 0.7, 1.0, 0.3, 0.3) .. packGeometryVertex(-0.7, -0.6, 0.3, 1.0, 0.3) .. packGeometryVertex(0.7, -0.6, 0.3, 0.3, 1.0), tkn.TKN_INDEX_FORMAT_UINT16, string.pack("<I2I2I2", 0, 1, 2), 3)
     main.pTriangleInstance = tkn.tknCreateInstancePtr(pTknGfx, packGeometryInstances(0))
 
     main.pShader = tkn.tknCreateShaderPtr(pTknGfx, readShader(assetsPath, "deferred"))
