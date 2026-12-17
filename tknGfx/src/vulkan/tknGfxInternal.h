@@ -44,8 +44,7 @@ typedef struct TknAttachment
     VkDeviceMemory vkDeviceMemory; // Unused by the swapchain attachment, whose images belong to the swapchain
     VkImageView vkImageView;
     VkImageLayout vkImageLayout;           // Recorded layout, updated by tknTransitionAttachment
-    TknHashSet bindGroupPtrHashSet;        // The bind groups that sample it: rewritten when it is resized or destroyed
-    struct TknAttachment *pNextAttachment; // TknGfx keeps every attachment to resize it with the frame
+    TknHashSet bindGroupPtrHashSet; // The bind groups that sample it: rewritten when it is resized or destroyed
 } TknAttachment;
 
 typedef struct TknUniformBuffer
@@ -143,7 +142,7 @@ typedef struct TknGfx
     VkCommandPool vkCommandPool;
     VkCommandBuffer vkCommandBuffer;
 
-    TknAttachment *pFirstAttachment;
+    TknHashSet attachmentPtrHashSet; // Every attachment but the swapchain's, resized with the frame
     // What the bind groups of a destroyed resource are rebound to. Vulkan ignores whether a shader's image is a depth
     // texture, so one color image serves every texture binding (WebGPU: one color and one depth texture).
     TknUniformBuffer *pEmptyUniformBuffer;

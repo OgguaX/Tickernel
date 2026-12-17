@@ -153,8 +153,7 @@ void *tknCreateAttachmentPtr(void *pTknGfx, uint32_t textureFormat)
     pTknAttachment->vkImageAspectFlags = VK_FORMAT_D32_SFLOAT == pTknAttachment->vkFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     pTknAttachment->bindGroupPtrHashSet = tknCreateHashSet();
     tknCreateAttachmentImage(pGfx, pTknAttachment, pGfx->vkExtent);
-    pTknAttachment->pNextAttachment = pGfx->pFirstAttachment;
-    pGfx->pFirstAttachment = pTknAttachment;
+    tknAddToHashSet(&pGfx->attachmentPtrHashSet, pTknAttachment);
     return pTknAttachment;
 }
 
@@ -164,12 +163,7 @@ void tknDestroyAttachmentPtr(void *pTknGfx, void *pAttachment)
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknAttachment *pTknAttachment = (TknAttachment *)pAttachment;
     tknWaitForFrame(pGfx);
-    TknAttachment **ppTknAttachment = &pGfx->pFirstAttachment;
-    while (*ppTknAttachment != pTknAttachment)
-    {
-        ppTknAttachment = &(*ppTknAttachment)->pNextAttachment;
-    }
-    *ppTknAttachment = pTknAttachment->pNextAttachment;
+    tknRemoveFromHashSet(&pGfx->attachmentPtrHashSet, pTknAttachment);
     tknUnbindResource(pGfx, &pTknAttachment->bindGroupPtrHashSet, pTknAttachment, &pGfx->emptyAttachment);
     tknDestroyHashSet(pTknAttachment->bindGroupPtrHashSet);
     tknDestroyAttachmentImage(pGfx, pTknAttachment);

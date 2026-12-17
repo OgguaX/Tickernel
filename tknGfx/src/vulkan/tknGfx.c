@@ -310,19 +310,27 @@ static void tknResize(TknGfx *pGfx, uint32_t width, uint32_t height)
     tknAssertVkResult(vkDeviceWaitIdle(pGfx->vkDevice));
     tknDestroySwapchain(pGfx);
     tknCreateSwapchain(pGfx, width, height);
-    for (TknAttachment *pTknAttachment = pGfx->pFirstAttachment; NULL != pTknAttachment; pTknAttachment = pTknAttachment->pNextAttachment)
+    for (uint32_t attachmentNodeIndex = 0; attachmentNodeIndex < pGfx->attachmentPtrHashSet.capacity; attachmentNodeIndex++)
     {
-        tknDestroyAttachmentImage(pGfx, pTknAttachment);
-        tknCreateAttachmentImage(pGfx, pTknAttachment, pGfx->vkExtent);
+        for (TknListNode *pAttachmentNode = pGfx->attachmentPtrHashSet.nodePtrs[attachmentNodeIndex]; NULL != pAttachmentNode; pAttachmentNode = pAttachmentNode->pNextNode)
+        {
+            TknAttachment *pTknAttachment = (TknAttachment *)pAttachmentNode->pointer;
+            tknDestroyAttachmentImage(pGfx, pTknAttachment);
+            tknCreateAttachmentImage(pGfx, pTknAttachment, pGfx->vkExtent);
+        }
     }
     // Once every attachment is recreated: a bind group may sample several
-    for (TknAttachment *pTknAttachment = pGfx->pFirstAttachment; NULL != pTknAttachment; pTknAttachment = pTknAttachment->pNextAttachment)
+    for (uint32_t attachmentNodeIndex = 0; attachmentNodeIndex < pGfx->attachmentPtrHashSet.capacity; attachmentNodeIndex++)
     {
-        for (uint32_t nodeIndex = 0; nodeIndex < pTknAttachment->bindGroupPtrHashSet.capacity; nodeIndex++)
+        for (TknListNode *pAttachmentNode = pGfx->attachmentPtrHashSet.nodePtrs[attachmentNodeIndex]; NULL != pAttachmentNode; pAttachmentNode = pAttachmentNode->pNextNode)
         {
-            for (TknListNode *pNode = pTknAttachment->bindGroupPtrHashSet.nodePtrs[nodeIndex]; NULL != pNode; pNode = pNode->pNextNode)
+            TknHashSet *pBindGroupPtrHashSet = &((TknAttachment *)pAttachmentNode->pointer)->bindGroupPtrHashSet;
+            for (uint32_t bindGroupNodeIndex = 0; bindGroupNodeIndex < pBindGroupPtrHashSet->capacity; bindGroupNodeIndex++)
             {
-                tknWriteBindGroup(pGfx, (TknBindGroup *)pNode->pointer);
+                for (TknListNode *pBindGroupNode = pBindGroupPtrHashSet->nodePtrs[bindGroupNodeIndex]; NULL != pBindGroupNode; pBindGroupNode = pBindGroupNode->pNextNode)
+                {
+                    tknWriteBindGroup(pGfx, (TknBindGroup *)pBindGroupNode->pointer);
+                }
             }
         }
     }
@@ -365,6 +373,7 @@ void *tknCreateGfxPtr(void *pPlatformContext)
 
     tknCreateSwapchain(pGfx, pVulkanPlatformContext->width, pVulkanPlatformContext->height);
 
+    pGfx->attachmentPtrHashSet = tknCreateHashSet();
     pGfx->pEmptyUniformBuffer = tknCreateUniformBufferPtr(pGfx, TKN_MAX_UNIFORM_BINDING_SIZE);
     pGfx->emptyAttachment.vkFormat = VK_FORMAT_R8G8B8A8_UNORM;
     pGfx->emptyAttachment.vkImageAspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -381,6 +390,7 @@ void tknDestroyGfxPtr(void *pTknGfx)
     tknDestroyUniformBuffer(pGfx, pGfx->pEmptyUniformBuffer);
     tknDestroyHashSet(pGfx->emptyAttachment.bindGroupPtrHashSet);
     tknDestroyAttachmentImage(pGfx, &pGfx->emptyAttachment);
+    tknDestroyHashSet(pGfx->attachmentPtrHashSet);
     tknDestroySwapchain(pGfx);
     vkDestroySemaphore(pGfx->vkDevice, pGfx->imageAvailableSemaphore, NULL);
     vkDestroyFence(pGfx->vkDevice, pGfx->frameFence, NULL);
