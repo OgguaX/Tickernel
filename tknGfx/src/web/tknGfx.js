@@ -44,16 +44,19 @@ addToLibrary({
     $tknCompareFunctions: JSON.stringify(['never', 'less', 'equal', 'less-equal', 'greater', 'not-equal', 'greater-equal', 'always']),
     $tknLoadOps: JSON.stringify(['load', 'clear']),
     $tknStoreOps: JSON.stringify(['store', 'discard']),
+    // Vulkan's guaranteed maxUniformBufferRange, within WebGPU's maxUniformBufferBindingSize: the size of the empty uniform
+    // buffer, which must fit every uniform binding
+    $tknMaxUniformBindingSize: '16384',
 
     // ───────────── Context / frame ─────────────
     // pPlatformContext: handle of a GPUCanvasContext, owned by the host
     // Adapter and device requests are asynchronous in WebGPU, so this function is async:
     // with -sASYNCIFY the C caller waits here as if it were an ordinary blocking call.
-    tknCreateGfxPtr__deps: ['$tknGet', '$tknPut', '$tknFail'],
+    tknCreateGfxPtr__deps: ['$tknGet', '$tknPut', '$tknFail', '$tknMaxUniformBindingSize', '$tknCreateAttachmentTexture'],
     tknCreateGfxPtr__async: 'auto',
     tknCreateGfxPtr: async (pPlatformContext) => {
         const canvasContext = tknGet(pPlatformContext);
-        const gpu = navigator.gpu; // Vulkan: VkInstance, created inside tknGfx
+        const gpu = navigator.gpu; // Vulkan: VkInstance, created by the host
         if (!gpu) tknFail('WebGPU is not supported by this browser');
 
         // Pick a GPU (Vulkan: choose a VkPhysicalDevice)
@@ -82,6 +85,17 @@ addToLibrary({
         device.lost.then((info) => {
             if (info.reason !== 'destroyed') tknGfx.errorMessage ??= `device lost: ${info.message}`;
         });
+        // What the bind groups of a destroyed resource are rebound to: a texture binding takes a depth texture or not as its
+        // sample type says (Vulkan: one color image serves both)
+        tknGfx.emptyUniformBuffer = {
+            buffer: device.createBuffer({ size: tknMaxUniformBindingSize, usage: GPUBufferUsage.UNIFORM }),
+            bindGroups: new Set(),
+        };
+        tknGfx.emptyAttachments = {};
+        for (const [sampleType, format] of [['float', 'rgba8unorm'], ['depth', 'depth32float']]) {
+            tknGfx.emptyAttachments[sampleType] = { format, texture: null, view: null, bindGroups: new Set() };
+            tknCreateAttachmentTexture(tknGfx, tknGfx.emptyAttachments[sampleType], 1, 1);
+        }
         return tknPut(tknGfx);
     },
 
@@ -106,7 +120,7 @@ addToLibrary({
             canvas.height = height;
             for (const attachment of tknGfx.attachments) {
                 attachment.texture.destroy();
-                tknCreateAttachmentTexture(tknGfx, attachment);
+                tknCreateAttachmentTexture(tknGfx, attachment, width, height);
                 for (const bindGroup of attachment.bindGroups) tknRebuildBindGroup(tknGfx, bindGroup);
             }
         }
@@ -126,10 +140,9 @@ addToLibrary({
     },
 
     // ───────────── Attachment ─────────────
-    $tknCreateAttachmentTexture: (tknGfx, attachment) => {
-        const canvas = tknGfx.canvasContext.canvas;
+    $tknCreateAttachmentTexture: (tknGfx, attachment, width, height) => {
         attachment.texture = tknGfx.device.createTexture({
-            size: [canvas.width, canvas.height],
+            size: [width, height],
             format: attachment.format,
             usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
         });
@@ -143,16 +156,20 @@ addToLibrary({
     tknCreateAttachmentPtr: (pTknGfx, textureFormat) => {
         const tknGfx = tknGet(pTknGfx);
         const attachment = { format: tknTextureFormats[textureFormat], texture: null, view: null, bindGroups: new Set() };
-        tknCreateAttachmentTexture(tknGfx, attachment);
+        const canvas = tknGfx.canvasContext.canvas;
+        tknCreateAttachmentTexture(tknGfx, attachment, canvas.width, canvas.height);
         tknGfx.attachments.add(attachment);
         return tknPut(attachment);
     },
 
-    tknDestroyAttachmentPtr__deps: ['$tknGet', '$tknDrop'],
+    // The bind groups that sample it sample an empty texture from then on
+    tknDestroyAttachmentPtr__deps: ['$tknGet', '$tknDrop', '$tknUnbindResource'],
     tknDestroyAttachmentPtr: (pTknGfx, pAttachment) => {
+        const tknGfx = tknGet(pTknGfx);
         const attachment = tknGet(pAttachment);
+        tknUnbindResource(tknGfx, attachment);
         attachment.texture.destroy();
-        tknGet(pTknGfx).attachments.delete(attachment);
+        tknGfx.attachments.delete(attachment);
         tknDrop(pAttachment);
     },
 
@@ -160,19 +177,22 @@ addToLibrary({
     tknCreateUniformBufferPtr__deps: ['$tknGet', '$tknPut'],
     tknCreateUniformBufferPtr: (pTknGfx, size) => {
         const usage = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
-        return tknPut(tknGet(pTknGfx).device.createBuffer({ size, usage }));
+        return tknPut({ buffer: tknGet(pTknGfx).device.createBuffer({ size, usage }), bindGroups: new Set() });
     },
 
-    tknDestroyUniformBufferPtr__deps: ['$tknGet', '$tknDrop'],
+    // The bind groups that read it read the empty uniform buffer from then on
+    tknDestroyUniformBufferPtr__deps: ['$tknGet', '$tknDrop', '$tknUnbindResource'],
     tknDestroyUniformBufferPtr: (pTknGfx, pUniformBuffer) => {
-        tknGet(pUniformBuffer).destroy();
+        const uniformBuffer = tknGet(pUniformBuffer);
+        tknUnbindResource(tknGet(pTknGfx), uniformBuffer);
+        uniformBuffer.buffer.destroy();
         tknDrop(pUniformBuffer);
     },
 
     // The data is copied now and is visible to the GPU work submitted after this call
     tknUpdateUniformBufferPtr__deps: ['$tknGet', '$HEAPU8'],
     tknUpdateUniformBufferPtr: (pTknGfx, pUniformBuffer, data, size) => {
-        tknGet(pTknGfx).device.queue.writeBuffer(tknGet(pUniformBuffer), 0, HEAPU8, data, size);
+        tknGet(pTknGfx).device.queue.writeBuffer(tknGet(pUniformBuffer).buffer, 0, HEAPU8, data, size);
     },
 
     // ───────────── Shader ─────────────
@@ -257,7 +277,7 @@ addToLibrary({
     // The layout merges every entry point of every shader: a binding is visible to each stage that uses it, and a uniform
     // buffer needs the size of the largest struct read from it, rounded up to 16 bytes as Vulkan needs (tint reads uniforms
     // as whole vec4s), so that the same buffers are accepted on every platform.
-    tknCreateBindGroupLayoutPtr__deps: ['$tknGet', '$tknPut', '$tknFail', '$HEAPU32'],
+    tknCreateBindGroupLayoutPtr__deps: ['$tknGet', '$tknPut', '$tknFail', '$tknMaxUniformBindingSize', '$HEAPU32'],
     tknCreateBindGroupLayoutPtr: (pTknGfx, shaderCount, shaderPtrs, group) => {
         const entries = new Map();
         for (let shaderIndex = 0; shaderIndex < shaderCount; shaderIndex++) {
@@ -280,21 +300,41 @@ addToLibrary({
             }
         }
         if (entries.size === 0) tknFail(`No shader uses group ${group}`);
-        return tknPut(tknGet(pTknGfx).device.createBindGroupLayout({ entries: [...entries.values()] }));
+        for (const entry of entries.values()) {
+            if (entry.buffer && entry.buffer.minBindingSize > tknMaxUniformBindingSize) {
+                tknFail(`Binding ${entry.binding} of group ${group} reads ${entry.buffer.minBindingSize} bytes, more than ${tknMaxUniformBindingSize}`);
+            }
+        }
+        // The entries tell a bind group which empty resource replaces a destroyed one
+        return tknPut({ layout: tknGet(pTknGfx).device.createBindGroupLayout({ entries: [...entries.values()] }), entries });
     },
 
     tknDestroyBindGroupLayoutPtr__deps: ['$tknDrop'],
     tknDestroyBindGroupLayoutPtr: (pTknGfx, pBindGroupLayout) => tknDrop(pBindGroupLayout),
 
-    // Bind groups are rebuilt when the attachments they reference are resized
+    // Bind groups are rebuilt when the attachments they reference are resized or destroyed
     $tknRebuildBindGroup: (tknGfx, bindGroup) => {
         bindGroup.bindGroup = tknGfx.device.createBindGroup({
-            layout: bindGroup.layout,
+            layout: bindGroup.layout.layout,
             entries: bindGroup.entries.map(({ binding, resource }) => ({
                 binding,
-                resource: resource instanceof GPUBuffer ? { buffer: resource } : resource.view,
+                resource: resource.buffer ? { buffer: resource.buffer } : resource.view,
             })),
         });
+    },
+
+    // Rebinds every entry of the bind groups that use the resource to its empty resource, for the resource to be destroyed
+    $tknUnbindResource__deps: ['$tknRebuildBindGroup'],
+    $tknUnbindResource: (tknGfx, resource) => {
+        for (const bindGroup of resource.bindGroups) {
+            for (const entry of bindGroup.entries) {
+                if (entry.resource !== resource) continue;
+                const layoutEntry = bindGroup.layout.entries.get(entry.binding);
+                entry.resource = layoutEntry.buffer ? tknGfx.emptyUniformBuffer : tknGfx.emptyAttachments[layoutEntry.texture.sampleType];
+                entry.resource.bindGroups.add(bindGroup);
+            }
+            tknRebuildBindGroup(tknGfx, bindGroup);
+        }
     },
 
     tknCreateBindGroupPtr__deps: ['$tknGet', '$tknPut', '$tknRebuildBindGroup', '$HEAPU32'],
@@ -302,7 +342,7 @@ addToLibrary({
         const bindGroup = { layout: tknGet(pBindGroupLayout), entries: [], bindGroup: null };
         for (let entryIndex = 0; entryIndex < entryCount; entryIndex++) {
             const resource = tknGet(HEAPU32[(resourcePtrs >> 2) + entryIndex]);
-            resource.bindGroups?.add(bindGroup); // Only attachments are resized
+            resource.bindGroups.add(bindGroup);
             bindGroup.entries.push({ binding: HEAPU32[(bindings >> 2) + entryIndex], resource });
         }
         tknRebuildBindGroup(tknGet(pTknGfx), bindGroup);
@@ -312,7 +352,7 @@ addToLibrary({
     tknDestroyBindGroupPtr__deps: ['$tknGet', '$tknDrop'],
     tknDestroyBindGroupPtr: (pTknGfx, pBindGroup) => {
         const bindGroup = tknGet(pBindGroup);
-        for (const { resource } of bindGroup.entries) resource.bindGroups?.delete(bindGroup);
+        for (const { resource } of bindGroup.entries) resource.bindGroups.delete(bindGroup);
         tknDrop(pBindGroup);
     },
 
@@ -342,7 +382,7 @@ addToLibrary({
         ];
         const bindGroupLayouts = [];
         for (let layoutIndex = 0; layoutIndex < bindGroupLayoutCount; layoutIndex++) {
-            bindGroupLayouts.push(tknGet(HEAPU32[(bindGroupLayoutPtrs >> 2) + layoutIndex]));
+            bindGroupLayouts.push(tknGet(HEAPU32[(bindGroupLayoutPtrs >> 2) + layoutIndex]).layout);
         }
         const targets = [];
         for (let attachmentIndex = 0; attachmentIndex < colorAttachmentCount; attachmentIndex++) {

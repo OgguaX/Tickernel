@@ -2,7 +2,7 @@
 
 void *tknCreateInstancePtr(void *pTknGfx, const void *instances, uint32_t instancesSize, uint32_t instanceCount)
 {
-    TknInstance *pTknInstance = calloc(1, sizeof(TknInstance));
+    TknInstance *pTknInstance = tknCalloc(1, sizeof(TknInstance));
     tknUpdateInstancePtr(pTknGfx, pTknInstance, instances, instancesSize, instanceCount);
     return pTknInstance;
 }
@@ -13,7 +13,7 @@ void tknDestroyInstancePtr(void *pTknGfx, void *pInstance)
     TknInstance *pTknInstance = (TknInstance *)pInstance;
     tknWaitForFrame(pGfx);
     tknDestroyBuffer(pGfx, &pTknInstance->buffer);
-    free(pTknInstance);
+    tknFree(pTknInstance);
 }
 
 void tknUpdateInstancePtr(void *pTknGfx, void *pInstance, const void *instances, uint32_t instancesSize, uint32_t instanceCount)

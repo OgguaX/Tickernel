@@ -20,6 +20,22 @@ void tknAssertVkResult(VkResult vkResult)
     tknAssert(VK_SUCCESS == vkResult, "Vulkan error: %d", vkResult);
 }
 
+// Every allocation goes through these, so a custom allocator can replace them in one place
+void *tknMalloc(size_t size)
+{
+    return malloc(size);
+}
+
+void *tknCalloc(size_t count, size_t size)
+{
+    return calloc(count, size);
+}
+
+void tknFree(void *pointer)
+{
+    free(pointer);
+}
+
 uint32_t tknGetMemoryTypeIndex(TknGfx *pGfx, uint32_t memoryTypeBits, VkMemoryPropertyFlags vkMemoryPropertyFlags)
 {
     VkPhysicalDeviceMemoryProperties memoryProperties;
@@ -81,14 +97,14 @@ static bool tknHasDeviceExtension(VkPhysicalDevice vkPhysicalDevice, const char 
 {
     uint32_t extensionCount = 0;
     tknAssertVkResult(vkEnumerateDeviceExtensionProperties(vkPhysicalDevice, NULL, &extensionCount, NULL));
-    VkExtensionProperties *extensionProperties = malloc(sizeof(VkExtensionProperties) * extensionCount);
+    VkExtensionProperties *extensionProperties = tknMalloc(sizeof(VkExtensionProperties) * extensionCount);
     tknAssertVkResult(vkEnumerateDeviceExtensionProperties(vkPhysicalDevice, NULL, &extensionCount, extensionProperties));
     bool found = false;
     for (uint32_t extensionIndex = 0; extensionIndex < extensionCount && !found; extensionIndex++)
     {
         found = 0 == strcmp(extensionProperties[extensionIndex].extensionName, extensionName);
     }
-    free(extensionProperties);
+    tknFree(extensionProperties);
     return found;
 }
 
@@ -97,7 +113,7 @@ static uint32_t tknFindQueueFamilyIndex(TknGfx *pGfx, VkPhysicalDevice vkPhysica
 {
     uint32_t queueFamilyCount = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(vkPhysicalDevice, &queueFamilyCount, NULL);
-    VkQueueFamilyProperties *queueFamilyProperties = malloc(sizeof(VkQueueFamilyProperties) * queueFamilyCount);
+    VkQueueFamilyProperties *queueFamilyProperties = tknMalloc(sizeof(VkQueueFamilyProperties) * queueFamilyCount);
     vkGetPhysicalDeviceQueueFamilyProperties(vkPhysicalDevice, &queueFamilyCount, queueFamilyProperties);
     uint32_t foundQueueFamilyIndex = UINT32_MAX;
     for (uint32_t queueFamilyIndex = 0; queueFamilyIndex < queueFamilyCount && UINT32_MAX == foundQueueFamilyIndex; queueFamilyIndex++)
@@ -109,7 +125,7 @@ static uint32_t tknFindQueueFamilyIndex(TknGfx *pGfx, VkPhysicalDevice vkPhysica
             foundQueueFamilyIndex = queueFamilyIndex;
         }
     }
-    free(queueFamilyProperties);
+    tknFree(queueFamilyProperties);
     return foundQueueFamilyIndex;
 }
 
@@ -118,7 +134,7 @@ static VkFormat tknChooseSwapchainFormat(TknGfx *pGfx, VkPhysicalDevice vkPhysic
 {
     uint32_t surfaceFormatCount = 0;
     tknAssertVkResult(vkGetPhysicalDeviceSurfaceFormatsKHR(vkPhysicalDevice, pGfx->vkSurface, &surfaceFormatCount, NULL));
-    VkSurfaceFormatKHR *surfaceFormats = malloc(sizeof(VkSurfaceFormatKHR) * surfaceFormatCount);
+    VkSurfaceFormatKHR *surfaceFormats = tknMalloc(sizeof(VkSurfaceFormatKHR) * surfaceFormatCount);
     tknAssertVkResult(vkGetPhysicalDeviceSurfaceFormatsKHR(vkPhysicalDevice, pGfx->vkSurface, &surfaceFormatCount, surfaceFormats));
     VkFormat chosenFormat = VK_FORMAT_UNDEFINED;
     for (uint32_t surfaceFormatIndex = 0; surfaceFormatIndex < surfaceFormatCount; surfaceFormatIndex++)
@@ -137,7 +153,7 @@ static VkFormat tknChooseSwapchainFormat(TknGfx *pGfx, VkPhysicalDevice vkPhysic
             chosenFormat = VK_FORMAT_R8G8B8A8_UNORM;
         }
     }
-    free(surfaceFormats);
+    tknFree(surfaceFormats);
     return chosenFormat;
 }
 
@@ -145,7 +161,7 @@ static void tknPickPhysicalDevice(TknGfx *pGfx)
 {
     uint32_t physicalDeviceCount = 0;
     tknAssertVkResult(vkEnumeratePhysicalDevices(pGfx->vkInstance, &physicalDeviceCount, NULL));
-    VkPhysicalDevice *physicalDevices = malloc(sizeof(VkPhysicalDevice) * physicalDeviceCount);
+    VkPhysicalDevice *physicalDevices = tknMalloc(sizeof(VkPhysicalDevice) * physicalDeviceCount);
     tknAssertVkResult(vkEnumeratePhysicalDevices(pGfx->vkInstance, &physicalDeviceCount, physicalDevices));
     int maxScore = -1;
     for (uint32_t physicalDeviceIndex = 0; physicalDeviceIndex < physicalDeviceCount; physicalDeviceIndex++)
@@ -176,7 +192,7 @@ static void tknPickPhysicalDevice(TknGfx *pGfx)
             pGfx->swapchainAttachment.vkFormat = swapchainFormat;
         }
     }
-    free(physicalDevices);
+    tknFree(physicalDevices);
     tknAssert(maxScore >= 0, "No GPU supports tknGfx");
 }
 
@@ -247,9 +263,9 @@ static void tknCreateSwapchain(TknGfx *pGfx, uint32_t width, uint32_t height)
     tknAssertVkResult(vkCreateSwapchainKHR(pGfx->vkDevice, &vkSwapchainCreateInfo, NULL, &pGfx->vkSwapchain));
 
     tknAssertVkResult(vkGetSwapchainImagesKHR(pGfx->vkDevice, pGfx->vkSwapchain, &pGfx->swapchainImageCount, NULL));
-    pGfx->swapchainImages = malloc(sizeof(VkImage) * pGfx->swapchainImageCount);
-    pGfx->swapchainImageViews = malloc(sizeof(VkImageView) * pGfx->swapchainImageCount);
-    pGfx->renderFinishedSemaphores = malloc(sizeof(VkSemaphore) * pGfx->swapchainImageCount);
+    pGfx->swapchainImages = tknMalloc(sizeof(VkImage) * pGfx->swapchainImageCount);
+    pGfx->swapchainImageViews = tknMalloc(sizeof(VkImageView) * pGfx->swapchainImageCount);
+    pGfx->renderFinishedSemaphores = tknMalloc(sizeof(VkSemaphore) * pGfx->swapchainImageCount);
     tknAssertVkResult(vkGetSwapchainImagesKHR(pGfx->vkDevice, pGfx->vkSwapchain, &pGfx->swapchainImageCount, pGfx->swapchainImages));
     for (uint32_t swapchainImageIndex = 0; swapchainImageIndex < pGfx->swapchainImageCount; swapchainImageIndex++)
     {
@@ -281,9 +297,9 @@ static void tknDestroySwapchain(TknGfx *pGfx)
         vkDestroyImageView(pGfx->vkDevice, pGfx->swapchainImageViews[swapchainImageIndex], NULL);
         vkDestroySemaphore(pGfx->vkDevice, pGfx->renderFinishedSemaphores[swapchainImageIndex], NULL);
     }
-    free(pGfx->swapchainImages);
-    free(pGfx->swapchainImageViews);
-    free(pGfx->renderFinishedSemaphores);
+    tknFree(pGfx->swapchainImages);
+    tknFree(pGfx->swapchainImageViews);
+    tknFree(pGfx->renderFinishedSemaphores);
     vkDestroySwapchainKHR(pGfx->vkDevice, pGfx->vkSwapchain, NULL);
 }
 
@@ -297,11 +313,18 @@ static void tknResize(TknGfx *pGfx, uint32_t width, uint32_t height)
     for (TknAttachment *pTknAttachment = pGfx->pFirstAttachment; NULL != pTknAttachment; pTknAttachment = pTknAttachment->pNextAttachment)
     {
         tknDestroyAttachmentImage(pGfx, pTknAttachment);
-        tknCreateAttachmentImage(pGfx, pTknAttachment);
+        tknCreateAttachmentImage(pGfx, pTknAttachment, pGfx->vkExtent);
     }
-    for (TknBindGroup *pTknBindGroup = pGfx->pFirstBindGroup; NULL != pTknBindGroup; pTknBindGroup = pTknBindGroup->pNextBindGroup)
+    // Once every attachment is recreated: a bind group may sample several
+    for (TknAttachment *pTknAttachment = pGfx->pFirstAttachment; NULL != pTknAttachment; pTknAttachment = pTknAttachment->pNextAttachment)
     {
-        tknWriteBindGroup(pGfx, pTknBindGroup);
+        for (uint32_t nodeIndex = 0; nodeIndex < pTknAttachment->bindGroupPtrHashSet.capacity; nodeIndex++)
+        {
+            for (TknListNode *pNode = pTknAttachment->bindGroupPtrHashSet.nodePtrs[nodeIndex]; NULL != pNode; pNode = pNode->pNextNode)
+            {
+                tknWriteBindGroup(pGfx, (TknBindGroup *)pNode->pointer);
+            }
+        }
     }
     pGfx->swapchainOutOfDate = false;
 }
@@ -309,7 +332,7 @@ static void tknResize(TknGfx *pGfx, uint32_t width, uint32_t height)
 void *tknCreateGfxPtr(void *pPlatformContext)
 {
     TknVulkanPlatformContext *pVulkanPlatformContext = (TknVulkanPlatformContext *)pPlatformContext;
-    TknGfx *pGfx = calloc(1, sizeof(TknGfx));
+    TknGfx *pGfx = tknCalloc(1, sizeof(TknGfx));
     pGfx->vkInstance = pVulkanPlatformContext->vkInstance;
     pGfx->vkSurface = pVulkanPlatformContext->vkSurface;
     pGfx->swapchainAttachment.vkImageAspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -341,6 +364,12 @@ void *tknCreateGfxPtr(void *pPlatformContext)
     tknAssertVkResult(vkCreateFence(pGfx->vkDevice, &vkFenceCreateInfo, NULL, &pGfx->frameFence));
 
     tknCreateSwapchain(pGfx, pVulkanPlatformContext->width, pVulkanPlatformContext->height);
+
+    pGfx->pEmptyUniformBuffer = tknCreateUniformBufferPtr(pGfx, TKN_MAX_UNIFORM_BINDING_SIZE);
+    pGfx->emptyAttachment.vkFormat = VK_FORMAT_R8G8B8A8_UNORM;
+    pGfx->emptyAttachment.vkImageAspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
+    pGfx->emptyAttachment.bindGroupPtrHashSet = tknCreateHashSet();
+    tknCreateAttachmentImage(pGfx, &pGfx->emptyAttachment, (VkExtent2D){1, 1});
     return pGfx;
 }
 
@@ -349,12 +378,15 @@ void tknDestroyGfxPtr(void *pTknGfx)
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     tknAssertVkResult(vkDeviceWaitIdle(pGfx->vkDevice));
     tknDestroyRetiredBuffers(pGfx);
+    tknDestroyUniformBuffer(pGfx, pGfx->pEmptyUniformBuffer);
+    tknDestroyHashSet(pGfx->emptyAttachment.bindGroupPtrHashSet);
+    tknDestroyAttachmentImage(pGfx, &pGfx->emptyAttachment);
     tknDestroySwapchain(pGfx);
     vkDestroySemaphore(pGfx->vkDevice, pGfx->imageAvailableSemaphore, NULL);
     vkDestroyFence(pGfx->vkDevice, pGfx->frameFence, NULL);
     vkDestroyCommandPool(pGfx->vkDevice, pGfx->vkCommandPool, NULL);
     vkDestroyDevice(pGfx->vkDevice, NULL);
-    free(pGfx);
+    tknFree(pGfx);
 }
 
 void tknBeginFramePtr(void *pTknGfx, uint32_t width, uint32_t height)

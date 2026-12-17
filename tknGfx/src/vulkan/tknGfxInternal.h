@@ -11,6 +11,23 @@
 #define TKN_MAX_BIND_GROUP_COUNT 4
 #define TKN_MAX_BINDING_COUNT 16
 #define TKN_MAX_VERTEX_ATTRIBUTE_COUNT 16
+// Vulkan's guaranteed maxUniformBufferRange, within WebGPU's maxUniformBufferBindingSize: the size of the empty uniform
+// buffer, which must fit every uniform binding
+#define TKN_MAX_UNIFORM_BINDING_SIZE 16384
+
+typedef struct TknListNode
+{
+    void *pointer;
+    struct TknListNode *pNextNode;
+} TknListNode;
+
+// A set of pointers
+typedef struct TknHashSet
+{
+    uint32_t capacity; // A power of two
+    uint32_t count;
+    TknListNode **nodePtrs;
+} TknHashSet;
 
 // The SPIR-V's module and its reflection, for the bind group layouts and the pipelines made from it
 typedef struct TknShader
@@ -27,6 +44,7 @@ typedef struct TknAttachment
     VkDeviceMemory vkDeviceMemory; // Unused by the swapchain attachment, whose images belong to the swapchain
     VkImageView vkImageView;
     VkImageLayout vkImageLayout;           // Recorded layout, updated by tknTransitionAttachment
+    TknHashSet bindGroupPtrHashSet;        // The bind groups that sample it: rewritten when it is resized or destroyed
     struct TknAttachment *pNextAttachment; // TknGfx keeps every attachment to resize it with the frame
 } TknAttachment;
 
@@ -36,6 +54,7 @@ typedef struct TknUniformBuffer
     VkDeviceMemory vkDeviceMemory;
     void *pMappedData;
     uint32_t size;
+    TknHashSet bindGroupPtrHashSet; // The bind groups that read it: rebound to the empty uniform buffer when it is destroyed
 } TknUniformBuffer;
 
 // A buffer that grows when written (tknWriteBuffer)
@@ -88,7 +107,6 @@ typedef struct TknBindGroup
     uint32_t *bindings;
     VkDescriptorType *vkDescriptorTypes;
     void **resourcePtrs;
-    struct TknBindGroup *pNextBindGroup; // TknGfx keeps every bind group to rewrite it when the attachments are resized
 } TknBindGroup;
 
 typedef struct TknPipeline
@@ -126,7 +144,10 @@ typedef struct TknGfx
     VkCommandBuffer vkCommandBuffer;
 
     TknAttachment *pFirstAttachment;
-    TknBindGroup *pFirstBindGroup;
+    // What the bind groups of a destroyed resource are rebound to. Vulkan ignores whether a shader's image is a depth
+    // texture, so one color image serves every texture binding (WebGPU: one color and one depth texture).
+    TknUniformBuffer *pEmptyUniformBuffer;
+    TknAttachment emptyAttachment;
     TknRetiredBuffer *pFirstRetiredBuffer;
 
     // State of the render pass being recorded
@@ -138,6 +159,13 @@ typedef struct TknGfx
 } TknGfx;
 
 void tknAssert(bool condition, const char *format, ...);
+void *tknMalloc(size_t size);
+void *tknCalloc(size_t count, size_t size);
+void tknFree(void *pointer);
+TknHashSet tknCreateHashSet(void);
+void tknDestroyHashSet(TknHashSet tknHashSet);
+void tknAddToHashSet(TknHashSet *pTknHashSet, void *pointer);
+void tknRemoveFromHashSet(TknHashSet *pTknHashSet, void *pointer);
 void tknAssertVkResult(VkResult vkResult);
 uint32_t tknGetMemoryTypeIndex(TknGfx *pGfx, uint32_t memoryTypeBits, VkMemoryPropertyFlags vkMemoryPropertyFlags);
 VkCommandBuffer tknBeginSingleTimeCommands(TknGfx *pGfx);
@@ -149,7 +177,9 @@ void tknDestroyRetiredBuffers(TknGfx *pGfx);
 void tknWaitForFrame(TknGfx *pGfx);
 
 void tknTransitionAttachment(VkCommandBuffer vkCommandBuffer, TknAttachment *pTknAttachment, VkImageLayout newLayout);
-void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment);
+void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExtent2D vkExtent);
 void tknDestroyAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment);
 
 void tknWriteBindGroup(TknGfx *pGfx, TknBindGroup *pTknBindGroup);
+void tknUnbindResource(TknGfx *pGfx, TknHashSet *pBindGroupPtrHashSet, void *pResource, void *pEmptyResource);
+void tknDestroyUniformBuffer(TknGfx *pGfx, TknUniformBuffer *pTknUniformBuffer);

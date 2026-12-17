@@ -34,7 +34,7 @@ void tknWriteBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBu
     {
         if (VK_NULL_HANDLE != pTknBuffer->vkBuffer)
         {
-            TknRetiredBuffer *pTknRetiredBuffer = malloc(sizeof(TknRetiredBuffer));
+            TknRetiredBuffer *pTknRetiredBuffer = tknMalloc(sizeof(TknRetiredBuffer));
             *pTknRetiredBuffer = (TknRetiredBuffer){
                 .vkBuffer = pTknBuffer->vkBuffer,
                 .vkDeviceMemory = pTknBuffer->vkDeviceMemory,
@@ -92,6 +92,6 @@ void tknDestroyRetiredBuffers(TknGfx *pGfx)
         pGfx->pFirstRetiredBuffer = pTknRetiredBuffer->pNextRetiredBuffer;
         vkDestroyBuffer(pGfx->vkDevice, pTknRetiredBuffer->vkBuffer, NULL);
         vkFreeMemory(pGfx->vkDevice, pTknRetiredBuffer->vkDeviceMemory, NULL);
-        free(pTknRetiredBuffer);
+        tknFree(pTknRetiredBuffer);
     }
 }

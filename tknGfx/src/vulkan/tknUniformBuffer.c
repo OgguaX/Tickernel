@@ -4,8 +4,9 @@
 void *tknCreateUniformBufferPtr(void *pTknGfx, uint32_t size)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
-    TknUniformBuffer *pTknUniformBuffer = malloc(sizeof(TknUniformBuffer));
+    TknUniformBuffer *pTknUniformBuffer = tknMalloc(sizeof(TknUniformBuffer));
     pTknUniformBuffer->size = size;
+    pTknUniformBuffer->bindGroupPtrHashSet = tknCreateHashSet();
     VkBufferCreateInfo vkBufferCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = size,
@@ -28,14 +29,22 @@ void *tknCreateUniformBufferPtr(void *pTknGfx, uint32_t size)
     return pTknUniformBuffer;
 }
 
+void tknDestroyUniformBuffer(TknGfx *pGfx, TknUniformBuffer *pTknUniformBuffer)
+{
+    tknDestroyHashSet(pTknUniformBuffer->bindGroupPtrHashSet);
+    vkDestroyBuffer(pGfx->vkDevice, pTknUniformBuffer->vkBuffer, NULL);
+    vkFreeMemory(pGfx->vkDevice, pTknUniformBuffer->vkDeviceMemory, NULL);
+    tknFree(pTknUniformBuffer);
+}
+
+// The bind groups that read it read the empty uniform buffer from then on
 void tknDestroyUniformBufferPtr(void *pTknGfx, void *pUniformBuffer)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknUniformBuffer *pTknUniformBuffer = (TknUniformBuffer *)pUniformBuffer;
     tknWaitForFrame(pGfx);
-    vkDestroyBuffer(pGfx->vkDevice, pTknUniformBuffer->vkBuffer, NULL);
-    vkFreeMemory(pGfx->vkDevice, pTknUniformBuffer->vkDeviceMemory, NULL);
-    free(pTknUniformBuffer);
+    tknUnbindResource(pGfx, &pTknUniformBuffer->bindGroupPtrHashSet, pTknUniformBuffer, pGfx->pEmptyUniformBuffer);
+    tknDestroyUniformBuffer(pGfx, pTknUniformBuffer);
 }
 
 // WebGPU's writeBuffer: the data is seen by the work submitted after this call. A submitted frame may still read the

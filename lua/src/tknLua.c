@@ -86,6 +86,11 @@ void tknDestroyEnginePtr(void *pTknEngine)
 void tknUpdateEnginePtr(void *pTknEngine, uint32_t width, uint32_t height, double time)
 {
     TknEngine *pEngine = pTknEngine;
+    // A minimized window has no area: no attachment or swapchain can be that size, so the frame is skipped
+    if (0 == width || 0 == height)
+    {
+        return;
+    }
     tknBeginFramePtr(pEngine->pTknGfx, width, height);
     pushMainFunction(pEngine, "update");
     lua_pushnumber(pEngine->pLuaState, time);

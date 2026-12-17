@@ -65,9 +65,9 @@ void tknTransitionAttachment(VkCommandBuffer vkCommandBuffer, TknAttachment *pTk
     pTknAttachment->vkImageLayout = newLayout;
 }
 
-// Creates the image at the frame size, cleared to zero like a new WebGPU texture, in the layout attachments keep
-// between render passes: ready to be sampled
-void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment)
+// Creates the image, cleared to zero like a new WebGPU texture, in the layout attachments keep between render passes:
+// ready to be sampled
+void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExtent2D vkExtent)
 {
     bool isDepth = VK_IMAGE_ASPECT_DEPTH_BIT == pTknAttachment->vkImageAspectFlags;
     VkImageCreateInfo vkImageCreateInfo = {
@@ -75,8 +75,8 @@ void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment)
         .imageType = VK_IMAGE_TYPE_2D,
         .format = pTknAttachment->vkFormat,
         .extent = {
-            .width = pGfx->vkExtent.width,
-            .height = pGfx->vkExtent.height,
+            .width = vkExtent.width,
+            .height = vkExtent.height,
             .depth = 1,
         },
         .mipLevels = 1,
@@ -148,15 +148,17 @@ void *tknGetSwapchainAttachmentPtr(void *pTknGfx)
 void *tknCreateAttachmentPtr(void *pTknGfx, uint32_t textureFormat)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
-    TknAttachment *pTknAttachment = calloc(1, sizeof(TknAttachment));
+    TknAttachment *pTknAttachment = tknCalloc(1, sizeof(TknAttachment));
     pTknAttachment->vkFormat = (VkFormat)textureFormat;
     pTknAttachment->vkImageAspectFlags = VK_FORMAT_D32_SFLOAT == pTknAttachment->vkFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-    tknCreateAttachmentImage(pGfx, pTknAttachment);
+    pTknAttachment->bindGroupPtrHashSet = tknCreateHashSet();
+    tknCreateAttachmentImage(pGfx, pTknAttachment, pGfx->vkExtent);
     pTknAttachment->pNextAttachment = pGfx->pFirstAttachment;
     pGfx->pFirstAttachment = pTknAttachment;
     return pTknAttachment;
 }
 
+// The bind groups that sample it sample the empty attachment from then on
 void tknDestroyAttachmentPtr(void *pTknGfx, void *pAttachment)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
@@ -168,6 +170,8 @@ void tknDestroyAttachmentPtr(void *pTknGfx, void *pAttachment)
         ppTknAttachment = &(*ppTknAttachment)->pNextAttachment;
     }
     *ppTknAttachment = pTknAttachment->pNextAttachment;
+    tknUnbindResource(pGfx, &pTknAttachment->bindGroupPtrHashSet, pTknAttachment, &pGfx->emptyAttachment);
+    tknDestroyHashSet(pTknAttachment->bindGroupPtrHashSet);
     tknDestroyAttachmentImage(pGfx, pTknAttachment);
-    free(pTknAttachment);
+    tknFree(pTknAttachment);
 }

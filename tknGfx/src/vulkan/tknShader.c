@@ -10,7 +10,7 @@ const char *tknGetShaderFormat(void)
 void *tknCreateShaderPtr(void *pTknGfx, const void *code, uint32_t codeSize)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
-    TknShader *pTknShader = malloc(sizeof(TknShader));
+    TknShader *pTknShader = tknMalloc(sizeof(TknShader));
     tknAssert(SPV_REFLECT_RESULT_SUCCESS == spvReflectCreateShaderModule(codeSize, code, &pTknShader->spvReflectShaderModule), "Failed to reflect the SPIR-V");
     VkShaderModuleCreateInfo vkShaderModuleCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
@@ -28,5 +28,5 @@ void tknDestroyShaderPtr(void *pTknGfx, void *pShader)
     TknShader *pTknShader = (TknShader *)pShader;
     vkDestroyShaderModule(pGfx->vkDevice, pTknShader->vkShaderModule, NULL);
     spvReflectDestroyShaderModule(&pTknShader->spvReflectShaderModule);
-    free(pTknShader);
+    tknFree(pTknShader);
 }

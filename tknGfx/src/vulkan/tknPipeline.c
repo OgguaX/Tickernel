@@ -28,7 +28,7 @@ void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntry
     }
     tknAssert(bindGroupLayoutCount <= TKN_MAX_BIND_GROUP_COUNT, "%u bind group layouts, at most %u", bindGroupLayoutCount, TKN_MAX_BIND_GROUP_COUNT);
     tknAssert(colorAttachmentCount <= TKN_MAX_COLOR_ATTACHMENT_COUNT, "%u color attachments, at most %u", colorAttachmentCount, TKN_MAX_COLOR_ATTACHMENT_COUNT);
-    TknPipeline *pTknPipeline = malloc(sizeof(TknPipeline));
+    TknPipeline *pTknPipeline = tknMalloc(sizeof(TknPipeline));
     pTknPipeline->bindGroupLayoutCount = bindGroupLayoutCount;
 
     VkDescriptorSetLayout vkDescriptorSetLayouts[TKN_MAX_BIND_GROUP_COUNT];
@@ -179,5 +179,5 @@ void tknDestroyPipelinePtr(void *pTknGfx, void *pPipeline)
     tknWaitForFrame(pGfx);
     vkDestroyPipeline(pGfx->vkDevice, pTknPipeline->vkPipeline, NULL);
     vkDestroyPipelineLayout(pGfx->vkDevice, pTknPipeline->vkPipelineLayout, NULL);
-    free(pTknPipeline);
+    tknFree(pTknPipeline);
 }

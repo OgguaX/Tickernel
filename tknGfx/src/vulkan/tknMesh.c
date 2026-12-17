@@ -3,7 +3,7 @@
 // indexFormat is a VkIndexType
 void *tknCreateMeshPtr(void *pTknGfx, const void *vertices, uint32_t verticesSize, uint32_t indexFormat, const void *indices, uint32_t indexCount)
 {
-    TknMesh *pTknMesh = calloc(1, sizeof(TknMesh));
+    TknMesh *pTknMesh = tknCalloc(1, sizeof(TknMesh));
     pTknMesh->vkIndexType = (VkIndexType)indexFormat;
     tknUpdateMeshPtr(pTknGfx, pTknMesh, vertices, verticesSize, indices, indexCount);
     return pTknMesh;
@@ -16,7 +16,7 @@ void tknDestroyMeshPtr(void *pTknGfx, void *pMesh)
     tknWaitForFrame(pGfx);
     tknDestroyBuffer(pGfx, &pTknMesh->vertexBuffer);
     tknDestroyBuffer(pGfx, &pTknMesh->indexBuffer);
-    free(pTknMesh);
+    tknFree(pTknMesh);
 }
 
 void tknUpdateMeshPtr(void *pTknGfx, void *pMesh, const void *vertices, uint32_t verticesSize, const void *indices, uint32_t indexCount)
