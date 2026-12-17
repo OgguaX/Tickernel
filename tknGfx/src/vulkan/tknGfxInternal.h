@@ -143,8 +143,8 @@ typedef struct TknGfx
     VkCommandBuffer vkCommandBuffer;
 
     TknHashSet attachmentPtrHashSet; // Every attachment but the swapchain's, resized with the frame
-    // What the bind groups of a destroyed resource are rebound to. Vulkan ignores whether a shader's image is a depth
-    // texture, so one color image serves every texture binding (WebGPU: one color and one depth texture).
+    // What the bind groups of a destroyed resource are rebound to. tint declares a depth texture as a plain float image
+    // (OpTypeImage Depth 0), so one color image serves every texture binding (WebGPU: one color and one depth texture).
     TknUniformBuffer *pEmptyUniformBuffer;
     TknAttachment emptyAttachment;
     TknRetiredBuffer *pFirstRetiredBuffer;

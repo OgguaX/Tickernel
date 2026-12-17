@@ -4,6 +4,9 @@
 void *tknCreateUniformBufferPtr(void *pTknGfx, uint32_t size)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
+    // As Dawn: tint reads a uniform struct as whole vec4s, so the buffer is rounded up to 16 bytes and a buffer the size
+    // of the WGSL struct holds all that is read
+    size = (size + 15) & ~15u;
     TknUniformBuffer *pTknUniformBuffer = tknMalloc(sizeof(TknUniformBuffer));
     pTknUniformBuffer->size = size;
     pTknUniformBuffer->bindGroupPtrHashSet = tknCreateHashSet();

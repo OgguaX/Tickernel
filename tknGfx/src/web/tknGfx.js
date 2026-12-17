@@ -177,7 +177,8 @@ addToLibrary({
     tknCreateUniformBufferPtr__deps: ['$tknGet', '$tknPut'],
     tknCreateUniformBufferPtr: (pTknGfx, size) => {
         const usage = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
-        return tknPut({ buffer: tknGet(pTknGfx).device.createBuffer({ size, usage }), bindGroups: new Set() });
+        // Rounded up to 16 bytes as on Vulkan (tknUniformBuffer.c), where tint reads uniforms as whole vec4s
+        return tknPut({ buffer: tknGet(pTknGfx).device.createBuffer({ size: Math.ceil(size / 16) * 16, usage }), bindGroups: new Set() });
     },
 
     // The bind groups that read it read the empty uniform buffer from then on

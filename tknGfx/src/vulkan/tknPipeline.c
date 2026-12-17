@@ -126,7 +126,9 @@ void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntry
     };
     VkPipelineDepthStencilStateCreateInfo vkPipelineDepthStencilStateCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-        .depthTestEnable = VK_TRUE,
+        // As Dawn and wgpu: a test that always passes and writes nothing is skipped, sparing the depth reads. Writes
+        // need the test enabled, as Vulkan skips them otherwise.
+        .depthTestEnable = !(VK_COMPARE_OP_ALWAYS == (VkCompareOp)depthCompareFunction && !depthWriteEnabled),
         .depthWriteEnable = depthWriteEnabled,
         .depthCompareOp = (VkCompareOp)depthCompareFunction,
     };
