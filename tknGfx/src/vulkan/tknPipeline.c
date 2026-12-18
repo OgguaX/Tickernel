@@ -1,15 +1,72 @@
 #include "tknGfxInternal.h"
 
+// The vertex format of count values of type, a VkFormat of one 32-bit value: VK_FORMAT_R32G32_SFLOAT for 2 of
+// VK_FORMAT_R32_SFLOAT
+static VkFormat tknGetVertexFormat(VkFormat type, uint32_t count)
+{
+    static const VkFormat vertexFormats[][4] = {
+        {VK_FORMAT_R32_UINT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32B32_UINT, VK_FORMAT_R32G32B32A32_UINT},
+        {VK_FORMAT_R32_SINT, VK_FORMAT_R32G32_SINT, VK_FORMAT_R32G32B32_SINT, VK_FORMAT_R32G32B32A32_SINT},
+        {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT},
+    };
+    tknAssert(1 <= count && count <= 4, "A vertex attribute of %u values, at most 4", count);
+    uint32_t typeIndex = VK_FORMAT_R32_UINT == type ? 0 : (VK_FORMAT_R32_SINT == type ? 1 : 2);
+    return vertexFormats[typeIndex][count - 1];
+}
+
+// The attributes of the fields of pTknFormat, read from binding, at the @locations from *pAttributeCount on
+static void tknAddVertexAttributes(TknFormat *pTknFormat, uint32_t binding, VkVertexInputAttributeDescription *vkVertexInputAttributeDescriptions, uint32_t *pAttributeCount)
+{
+    uint32_t offset = 0;
+    for (uint32_t fieldIndex = 0; fieldIndex < pTknFormat->fieldCount; fieldIndex++)
+    {
+        uint32_t location = *pAttributeCount;
+        tknAssert(location < TKN_MAX_VERTEX_ATTRIBUTE_COUNT, "More than %u vertex attributes", TKN_MAX_VERTEX_ATTRIBUTE_COUNT);
+        vkVertexInputAttributeDescriptions[location] = (VkVertexInputAttributeDescription){
+            .location = location,
+            .binding = binding,
+            .format = tknGetVertexFormat(pTknFormat->types[fieldIndex], pTknFormat->counts[fieldIndex]),
+            .offset = offset,
+        };
+        offset += (uint32_t)sizeof(uint32_t) * pTknFormat->counts[fieldIndex];
+        (*pAttributeCount)++;
+    }
+}
+
 // cullMode and depthCompareFunction are a VkCullModeFlags and a VkCompareOp. The rest is WebGPU's default state:
 // triangle list, counter-clockwise front faces, no blending, one sample. The mesh's vertex buffer is bound at binding 0,
 // the instance buffer at binding 1.
-void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntryPoint, const char *fragmentEntryPoint, uint32_t vertexAttributeCount, uint32_t instanceAttributeCount, const uint32_t *attributeLocations, const uint32_t *attributeFormats, const uint32_t *attributeOffsets, uint32_t vertexStride, uint32_t instanceStride, uint32_t bindGroupLayoutCount, void *const *bindGroupLayoutPtrs, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, uint32_t cullMode, void *pDepthAttachment, bool depthWriteEnabled, uint32_t depthCompareFunction)
+void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntryPoint, const char *fragmentEntryPoint, void *pVertexFormat, void *pInstanceFormat, uint32_t bindGroupLayoutCount, void *const *bindGroupLayoutPtrs, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, uint32_t cullMode, void *pDepthAttachment, bool depthWriteEnabled, uint32_t depthCompareFunction)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknShader *pTknShader = (TknShader *)pShader;
-    uint32_t attributeCount = vertexAttributeCount + instanceAttributeCount;
-    tknAssert(attributeCount <= TKN_MAX_VERTEX_ATTRIBUTE_COUNT, "%u vertex attributes, at most %u", attributeCount, TKN_MAX_VERTEX_ATTRIBUTE_COUNT);
-    // WebGPU rejects a pipeline whose vertex entry point reads a @location none of the attributes provides: so does this
+    TknFormat *pVertexTknFormat = (TknFormat *)pVertexFormat;
+    TknFormat *pInstanceTknFormat = (TknFormat *)pInstanceFormat;
+    uint32_t attributeCount = 0;
+    VkVertexInputAttributeDescription vkVertexInputAttributeDescriptions[TKN_MAX_VERTEX_ATTRIBUTE_COUNT];
+    uint32_t vkVertexInputBindingDescriptionCount = 0;
+    VkVertexInputBindingDescription vkVertexInputBindingDescriptions[2];
+    if (NULL != pVertexTknFormat)
+    {
+        tknAddVertexAttributes(pVertexTknFormat, 0, vkVertexInputAttributeDescriptions, &attributeCount);
+        vkVertexInputBindingDescriptions[vkVertexInputBindingDescriptionCount++] = (VkVertexInputBindingDescription){
+            .binding = 0,
+            .stride = pVertexTknFormat->stride,
+            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
+        };
+    }
+    if (NULL != pInstanceTknFormat)
+    {
+        tknAddVertexAttributes(pInstanceTknFormat, 1, vkVertexInputAttributeDescriptions, &attributeCount);
+        vkVertexInputBindingDescriptions[vkVertexInputBindingDescriptionCount++] = (VkVertexInputBindingDescription){
+            .binding = 1,
+            .stride = pInstanceTknFormat->stride,
+            .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE,
+        };
+    }
+    // WebGPU rejects a pipeline whose vertex entry point reads a @location none of the attributes provides, or one of
+    // another type (f32, i32 or u32, whatever the counts): so does this. The 32-bit VkFormats go uint, sint, sfloat
+    // for each count, so their type is their distance from VK_FORMAT_R32_UINT modulo 3.
     const SpvReflectEntryPoint *pSpvReflectEntryPoint = spvReflectGetEntryPoint(&pTknShader->spvReflectShaderModule, vertexEntryPoint);
     tknAssert(NULL != pSpvReflectEntryPoint, "No entry point %s", vertexEntryPoint);
     for (uint32_t inputIndex = 0; inputIndex < pSpvReflectEntryPoint->input_variable_count; inputIndex++)
@@ -19,12 +76,13 @@ void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntry
         {
             continue;
         }
-        uint32_t attributeIndex = 0;
-        while (attributeIndex < attributeCount && attributeLocations[attributeIndex] != pSpvReflectInterfaceVariable->location)
-        {
-            attributeIndex++;
-        }
-        tknAssert(attributeIndex < attributeCount, "%s reads @location(%u), which no vertex attribute provides", vertexEntryPoint, pSpvReflectInterfaceVariable->location);
+        // The attributes are at @location 0 to attributeCount - 1
+        uint32_t location = pSpvReflectInterfaceVariable->location;
+        tknAssert(location < attributeCount, "%s reads @location(%u), which no vertex attribute provides", vertexEntryPoint, location);
+        VkFormat inputFormat = (VkFormat)pSpvReflectInterfaceVariable->format;
+        VkFormat attributeFormat = vkVertexInputAttributeDescriptions[location].format;
+        tknAssert(VK_FORMAT_R32_UINT <= inputFormat && inputFormat <= VK_FORMAT_R32G32B32A32_SFLOAT && (inputFormat - VK_FORMAT_R32_UINT) % 3 == (attributeFormat - VK_FORMAT_R32_UINT) % 3,
+                  "%s reads @location(%u) as another type than its vertex attribute's", vertexEntryPoint, location);
     }
     tknAssert(bindGroupLayoutCount <= TKN_MAX_BIND_GROUP_COUNT, "%u bind group layouts, at most %u", bindGroupLayoutCount, TKN_MAX_BIND_GROUP_COUNT);
     tknAssert(colorAttachmentCount <= TKN_MAX_COLOR_ATTACHMENT_COUNT, "%u color attachments, at most %u", colorAttachmentCount, TKN_MAX_COLOR_ATTACHMENT_COUNT);
@@ -57,34 +115,6 @@ void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntry
             .pName = fragmentEntryPoint,
         },
     };
-    uint32_t vkVertexInputBindingDescriptionCount = 0;
-    VkVertexInputBindingDescription vkVertexInputBindingDescriptions[2];
-    if (vertexAttributeCount > 0)
-    {
-        vkVertexInputBindingDescriptions[vkVertexInputBindingDescriptionCount++] = (VkVertexInputBindingDescription){
-            .binding = 0,
-            .stride = vertexStride,
-            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
-        };
-    }
-    if (instanceAttributeCount > 0)
-    {
-        vkVertexInputBindingDescriptions[vkVertexInputBindingDescriptionCount++] = (VkVertexInputBindingDescription){
-            .binding = 1,
-            .stride = instanceStride,
-            .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE,
-        };
-    }
-    VkVertexInputAttributeDescription vkVertexInputAttributeDescriptions[TKN_MAX_VERTEX_ATTRIBUTE_COUNT];
-    for (uint32_t attributeIndex = 0; attributeIndex < attributeCount; attributeIndex++)
-    {
-        vkVertexInputAttributeDescriptions[attributeIndex] = (VkVertexInputAttributeDescription){
-            .location = attributeLocations[attributeIndex],
-            .binding = attributeIndex < vertexAttributeCount ? 0 : 1,
-            .format = (VkFormat)attributeFormats[attributeIndex],
-            .offset = attributeOffsets[attributeIndex],
-        };
-    }
     VkPipelineVertexInputStateCreateInfo vkPipelineVertexInputStateCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         .vertexBindingDescriptionCount = vkVertexInputBindingDescriptionCount,

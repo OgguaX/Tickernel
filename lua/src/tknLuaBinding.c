@@ -56,6 +56,152 @@ static uint32_t checkListLength(lua_State *pLuaState, int listIndex)
     return count;
 }
 
+// ───────────── Formats ─────────────
+// A format is made from a list of fields {name, type, count} (tknCreateFormatPtr of tknGfx.h). The data of buffers of a
+// format is a table of its fields by name: each a list of the values of every element one after another, or a number
+// for one element. The list of fields is kept by the format's pointer, and by those of the buffers made with it.
+static const char *const formatFieldsKey = "tknFormatFields";
+
+// The list of fields of pointer becomes that at fieldsIndex, nil for none
+static void setFields(lua_State *pLuaState, void *pointer, int fieldsIndex)
+{
+    lua_getfield(pLuaState, LUA_REGISTRYINDEX, formatFieldsKey);
+    lua_pushlightuserdata(pLuaState, pointer);
+    lua_pushvalue(pLuaState, fieldsIndex);
+    lua_rawset(pLuaState, -3);
+    lua_pop(pLuaState, 1);
+}
+
+// Pushes the list of fields of pointer; returns its index
+static int pushFields(lua_State *pLuaState, void *pointer)
+{
+    lua_getfield(pLuaState, LUA_REGISTRYINDEX, formatFieldsKey);
+    lua_pushlightuserdata(pLuaState, pointer);
+    lua_rawget(pLuaState, -2);
+    lua_remove(pLuaState, -2);
+    luaL_argcheck(pLuaState, lua_istable(pLuaState, -1), 2, "not made with a format");
+    return lua_gettop(pLuaState);
+}
+
+// The number of values data gives the field name: a list of them, or one number
+static uint32_t getValueCount(lua_State *pLuaState, int dataIndex, const char *name)
+{
+    lua_getfield(pLuaState, dataIndex, name);
+    uint32_t valueCount = lua_istable(pLuaState, -1) ? (uint32_t)luaL_len(pLuaState, -1) : (lua_isnumber(pLuaState, -1) ? 1 : 0);
+    lua_pop(pLuaState, 1);
+    return valueCount;
+}
+
+// The values of data, by the fields at fieldsIndex, as tknGfx takes them: pushed onto the stack, to be used before the
+// call returns. *pElementCount gets the number of elements.
+static double *pushValues(lua_State *pLuaState, int fieldsIndex, int dataIndex, uint32_t *pElementCount)
+{
+    luaL_checktype(pLuaState, dataIndex, LUA_TTABLE);
+    uint32_t fieldCount = checkListLength(pLuaState, fieldsIndex);
+    const char *names[TKN_MAX_ENTRY_COUNT]; // Kept alive by the fields
+    uint32_t counts[TKN_MAX_ENTRY_COUNT];
+    uint32_t valueCount = 0; // Of an element
+    for (uint32_t fieldIndex = 0; fieldIndex < fieldCount; fieldIndex++)
+    {
+        lua_rawgeti(pLuaState, fieldsIndex, fieldIndex + 1);
+        names[fieldIndex] = checkFieldString(pLuaState, -1, "name");
+        counts[fieldIndex] = (uint32_t)checkFieldInteger(pLuaState, -1, "count");
+        valueCount += counts[fieldIndex];
+        lua_pop(pLuaState, 1);
+    }
+    uint32_t elementCount = 0 == fieldCount ? 0 : getValueCount(pLuaState, dataIndex, names[0]) / counts[0];
+    double *values = lua_newuserdatauv(pLuaState, sizeof(double) * valueCount * elementCount, 0);
+    uint32_t firstValue = 0; // Of the field, in an element
+    for (uint32_t fieldIndex = 0; fieldIndex < fieldCount; fieldIndex++)
+    {
+        uint32_t count = counts[fieldIndex];
+        luaL_argcheck(pLuaState, getValueCount(pLuaState, dataIndex, names[fieldIndex]) == elementCount * count, dataIndex, names[fieldIndex]);
+        lua_getfield(pLuaState, dataIndex, names[fieldIndex]);
+        int fieldValuesIndex = lua_gettop(pLuaState);
+        for (uint32_t elementIndex = 0; elementIndex < elementCount; elementIndex++)
+        {
+            for (uint32_t componentIndex = 0; componentIndex < count; componentIndex++)
+            {
+                if (lua_istable(pLuaState, fieldValuesIndex))
+                {
+                    lua_rawgeti(pLuaState, fieldValuesIndex, elementIndex * count + componentIndex + 1);
+                }
+                else
+                {
+                    lua_pushvalue(pLuaState, fieldValuesIndex);
+                }
+                values[elementIndex * valueCount + firstValue + componentIndex] = luaL_checknumber(pLuaState, -1);
+                lua_pop(pLuaState, 1);
+            }
+        }
+        lua_pop(pLuaState, 1);
+        firstValue += count;
+    }
+    *pElementCount = elementCount;
+    return values;
+}
+
+// The list of integers at indicesIndex, pushed onto the stack; returns their count
+static uint32_t pushIndices(lua_State *pLuaState, int indicesIndex, uint32_t **pIndices)
+{
+    luaL_checktype(pLuaState, indicesIndex, LUA_TTABLE);
+    uint32_t indexCount = (uint32_t)luaL_len(pLuaState, indicesIndex);
+    uint32_t *indices = lua_newuserdatauv(pLuaState, sizeof(uint32_t) * indexCount, 0);
+    for (uint32_t indexIndex = 0; indexIndex < indexCount; indexIndex++)
+    {
+        lua_rawgeti(pLuaState, indicesIndex, indexIndex + 1);
+        indices[indexIndex] = (uint32_t)luaL_checkinteger(pLuaState, -1);
+        lua_pop(pLuaState, 1);
+    }
+    *pIndices = indices;
+    return indexCount;
+}
+
+// tkn.tknCreateFormatPtr(pTknGfx, {{name, type, count}, ...})
+static int luaCreateFormatPtr(lua_State *pLuaState)
+{
+    uint32_t fieldCount = checkListLength(pLuaState, 2);
+    uint32_t types[TKN_MAX_ENTRY_COUNT];
+    uint32_t counts[TKN_MAX_ENTRY_COUNT];
+    for (uint32_t fieldIndex = 0; fieldIndex < fieldCount; fieldIndex++)
+    {
+        lua_rawgeti(pLuaState, 2, fieldIndex + 1);
+        checkFieldString(pLuaState, -1, "name");
+        types[fieldIndex] = (uint32_t)checkFieldInteger(pLuaState, -1, "type");
+        counts[fieldIndex] = (uint32_t)checkFieldInteger(pLuaState, -1, "count");
+        lua_pop(pLuaState, 1);
+    }
+    void *pFormat = tknCreateFormatPtr(lua_touserdata(pLuaState, 1), fieldCount, types, counts);
+    setFields(pLuaState, pFormat, 2);
+    lua_pushlightuserdata(pLuaState, pFormat);
+    return 1;
+}
+
+static int luaDestroyFormatPtr(lua_State *pLuaState)
+{
+    void *pFormat = lua_touserdata(pLuaState, 2);
+    lua_pushnil(pLuaState);
+    setFields(pLuaState, pFormat, lua_gettop(pLuaState));
+    tknDestroyFormatPtr(lua_touserdata(pLuaState, 1), pFormat);
+    return 0;
+}
+
+// The buffer made with the format at formatIndex gets its fields
+static void pushBufferWithFormat(lua_State *pLuaState, void *pBuffer, int formatIndex)
+{
+    setFields(pLuaState, pBuffer, pushFields(pLuaState, lua_touserdata(pLuaState, formatIndex)));
+    lua_pop(pLuaState, 1);
+    lua_pushlightuserdata(pLuaState, pBuffer);
+}
+
+// The buffer at bufferIndex is destroyed: it loses its fields
+static void forgetBuffer(lua_State *pLuaState, int bufferIndex)
+{
+    lua_pushnil(pLuaState);
+    setFields(pLuaState, lua_touserdata(pLuaState, bufferIndex), lua_gettop(pLuaState));
+    lua_pop(pLuaState, 1);
+}
+
 // ───────────── Attachment ─────────────
 static int luaGetSwapchainAttachmentPtr(lua_State *pLuaState)
 {
@@ -77,26 +223,27 @@ static int luaDestroyAttachmentPtr(lua_State *pLuaState)
 }
 
 // ───────────── Uniform buffer ─────────────
-// tkn.tknCreateUniformBufferPtr(pTknGfx, size)
+// tkn.tknCreateUniformBufferPtr(pTknGfx, pFormat)
 static int luaCreateUniformBufferPtr(lua_State *pLuaState)
 {
-    uint32_t size = (uint32_t)luaL_checkinteger(pLuaState, 2);
-    lua_pushlightuserdata(pLuaState, tknCreateUniformBufferPtr(lua_touserdata(pLuaState, 1), size));
+    pushBufferWithFormat(pLuaState, tknCreateUniformBufferPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2)), 2);
     return 1;
 }
 
 static int luaDestroyUniformBufferPtr(lua_State *pLuaState)
 {
+    forgetBuffer(pLuaState, 2);
     tknDestroyUniformBufferPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
     return 0;
 }
 
-// tkn.tknUpdateUniformBufferPtr(pTknGfx, pUniformBuffer, data): data is a binary string (string.pack) in the WGSL layout
+// tkn.tknUpdateUniformBufferPtr(pTknGfx, pUniformBuffer, data): data is one element
 static int luaUpdateUniformBufferPtr(lua_State *pLuaState)
 {
-    size_t size;
-    const char *data = luaL_checklstring(pLuaState, 3, &size);
-    tknUpdateUniformBufferPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), data, (uint32_t)size);
+    uint32_t elementCount;
+    double *values = pushValues(pLuaState, pushFields(pLuaState, lua_touserdata(pLuaState, 2)), 3, &elementCount);
+    luaL_argcheck(pLuaState, 1 == elementCount, 3, "not one element");
+    tknUpdateUniformBufferPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), values);
     return 0;
 }
 
@@ -170,99 +317,69 @@ static int luaDestroyBindGroupPtr(lua_State *pLuaState)
     return 0;
 }
 
-// ───────────── Mesh ─────────────
-// tkn.tknCreateMeshPtr(pTknGfx, vertices, indexFormat, indices, indexCount): vertices and indices are binary strings (string.pack)
+// ───────────── Mesh and instance ─────────────
+// tkn.tknCreateMeshPtr(pTknGfx, pVertexFormat, vertices, indexFormat, indices): indices is a list
 static int luaCreateMeshPtr(lua_State *pLuaState)
 {
-    size_t verticesSize;
-    const char *vertices = luaL_checklstring(pLuaState, 2, &verticesSize);
-    uint32_t indexFormat = (uint32_t)luaL_checkinteger(pLuaState, 3);
-    const char *indices = luaL_checkstring(pLuaState, 4);
-    lua_pushlightuserdata(pLuaState, tknCreateMeshPtr(lua_touserdata(pLuaState, 1), vertices, (uint32_t)verticesSize, indexFormat, indices, (uint32_t)luaL_checkinteger(pLuaState, 5)));
+    uint32_t vertexCount;
+    double *vertices = pushValues(pLuaState, pushFields(pLuaState, lua_touserdata(pLuaState, 2)), 3, &vertexCount);
+    uint32_t *indices;
+    uint32_t indexCount = pushIndices(pLuaState, 5, &indices);
+    void *pMesh = tknCreateMeshPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), vertexCount, vertices, (uint32_t)luaL_checkinteger(pLuaState, 4), indexCount, indices);
+    pushBufferWithFormat(pLuaState, pMesh, 2);
     return 1;
 }
 
 static int luaDestroyMeshPtr(lua_State *pLuaState)
 {
+    forgetBuffer(pLuaState, 2);
     tknDestroyMeshPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
     return 0;
 }
 
-// tkn.tknUpdateMeshPtr(pTknGfx, pMesh, vertices, indices, indexCount): binary strings, indices of the mesh's index format
+// tkn.tknUpdateMeshPtr(pTknGfx, pMesh, vertices, indices)
 static int luaUpdateMeshPtr(lua_State *pLuaState)
 {
-    size_t verticesSize;
-    const char *vertices = luaL_checklstring(pLuaState, 3, &verticesSize);
-    const char *indices = luaL_checkstring(pLuaState, 4);
-    tknUpdateMeshPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), vertices, (uint32_t)verticesSize, indices, (uint32_t)luaL_checkinteger(pLuaState, 5));
+    uint32_t vertexCount;
+    double *vertices = pushValues(pLuaState, pushFields(pLuaState, lua_touserdata(pLuaState, 2)), 3, &vertexCount);
+    uint32_t *indices;
+    uint32_t indexCount = pushIndices(pLuaState, 4, &indices);
+    tknUpdateMeshPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), vertexCount, vertices, indexCount, indices);
     return 0;
 }
 
-// tkn.tknUpdateInstancePtr(pTknGfx, pInstance, instances, instanceCount): instances is a binary string
-static int luaUpdateInstancePtr(lua_State *pLuaState)
-{
-    size_t instancesSize;
-    const char *instances = luaL_checklstring(pLuaState, 3, &instancesSize);
-    tknUpdateInstancePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), instances, (uint32_t)instancesSize, (uint32_t)luaL_checkinteger(pLuaState, 4));
-    return 0;
-}
-
-// tkn.tknCreateInstancePtr(pTknGfx, instances, instanceCount): instances is a binary string (string.pack)
+// tkn.tknCreateInstancePtr(pTknGfx, pInstanceFormat, instances)
 static int luaCreateInstancePtr(lua_State *pLuaState)
 {
-    size_t instancesSize;
-    const char *instances = luaL_checklstring(pLuaState, 2, &instancesSize);
-    lua_pushlightuserdata(pLuaState, tknCreateInstancePtr(lua_touserdata(pLuaState, 1), instances, (uint32_t)instancesSize, (uint32_t)luaL_checkinteger(pLuaState, 3)));
+    uint32_t instanceCount;
+    double *instances = pushValues(pLuaState, pushFields(pLuaState, lua_touserdata(pLuaState, 2)), 3, &instanceCount);
+    pushBufferWithFormat(pLuaState, tknCreateInstancePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), instanceCount, instances), 2);
     return 1;
 }
 
 static int luaDestroyInstancePtr(lua_State *pLuaState)
 {
+    forgetBuffer(pLuaState, 2);
     tknDestroyInstancePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
     return 0;
 }
 
-// ───────────── Pipeline ─────────────
-// A buffer layout {arrayStride, {shaderLocation, format, offset}, ...}, as WebGPU's GPUVertexBufferLayout, appended to the
-// attribute arrays at firstAttribute; a nil layout has no attributes. Returns the attribute count; *pArrayStride gets the stride.
-static uint32_t getFieldBufferLayout(lua_State *pLuaState, int tableIndex, const char *key, uint32_t firstAttribute, uint32_t *pArrayStride, uint32_t *attributeLocations, uint32_t *attributeFormats, uint32_t *attributeOffsets)
+// tkn.tknUpdateInstancePtr(pTknGfx, pInstance, instances)
+static int luaUpdateInstancePtr(lua_State *pLuaState)
 {
-    lua_getfield(pLuaState, tableIndex, key);
-    int layoutIndex = lua_gettop(pLuaState);
-    uint32_t attributeCount = 0;
-    *pArrayStride = 0;
-    if (!lua_isnil(pLuaState, layoutIndex))
-    {
-        attributeCount = checkListLength(pLuaState, layoutIndex);
-        luaL_argcheck(pLuaState, firstAttribute + attributeCount <= TKN_MAX_ENTRY_COUNT, tableIndex, key);
-        *pArrayStride = (uint32_t)checkFieldInteger(pLuaState, layoutIndex, "arrayStride");
-        for (uint32_t attributeIndex = firstAttribute; attributeIndex < firstAttribute + attributeCount; attributeIndex++)
-        {
-            lua_rawgeti(pLuaState, layoutIndex, attributeIndex - firstAttribute + 1);
-            int attributeTableIndex = lua_gettop(pLuaState);
-            attributeLocations[attributeIndex] = (uint32_t)checkFieldInteger(pLuaState, attributeTableIndex, "shaderLocation");
-            attributeFormats[attributeIndex] = (uint32_t)checkFieldInteger(pLuaState, attributeTableIndex, "format");
-            attributeOffsets[attributeIndex] = (uint32_t)checkFieldInteger(pLuaState, attributeTableIndex, "offset");
-            lua_pop(pLuaState, 1);
-        }
-    }
-    lua_pop(pLuaState, 1);
-    return attributeCount;
+    uint32_t instanceCount;
+    double *instances = pushValues(pLuaState, pushFields(pLuaState, lua_touserdata(pLuaState, 2)), 3, &instanceCount);
+    tknUpdateInstancePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), instanceCount, instances);
+    return 0;
 }
 
-// tkn.tknCreatePipelinePtr(pTknGfx, {pShader, vertexEntryPoint, fragmentEntryPoint, vertexBufferLayout = nil, instanceBufferLayout = nil,
+// ───────────── Pipeline ─────────────
+// tkn.tknCreatePipelinePtr(pTknGfx, {pShader, vertexEntryPoint, fragmentEntryPoint, pVertexFormat = nil, pInstanceFormat = nil,
 //     bindGroupLayoutPtrs, colorAttachmentPtrs, cullMode, pDepthAttachment = nil, depthWriteEnabled, depthCompareFunction}):
-//     the buffer layouts are those of getFieldBufferLayout; the depth fields are only read with a depth attachment
+//     the depth fields are only read with a depth attachment
 static int luaCreatePipelinePtr(lua_State *pLuaState)
 {
     luaL_checktype(pLuaState, 2, LUA_TTABLE);
-    uint32_t attributeLocations[TKN_MAX_ENTRY_COUNT];
-    uint32_t attributeFormats[TKN_MAX_ENTRY_COUNT];
-    uint32_t attributeOffsets[TKN_MAX_ENTRY_COUNT];
-    uint32_t vertexStride;
-    uint32_t instanceStride;
-    uint32_t vertexAttributeCount = getFieldBufferLayout(pLuaState, 2, "vertexBufferLayout", 0, &vertexStride, attributeLocations, attributeFormats, attributeOffsets);
-    uint32_t instanceAttributeCount = getFieldBufferLayout(pLuaState, 2, "instanceBufferLayout", vertexAttributeCount, &instanceStride, attributeLocations, attributeFormats, attributeOffsets);
     void *bindGroupLayoutPtrs[TKN_MAX_ENTRY_COUNT];
     void *colorAttachmentPtrs[TKN_MAX_ENTRY_COUNT];
     uint32_t bindGroupLayoutCount = getFieldPointers(pLuaState, 2, "bindGroupLayoutPtrs", bindGroupLayoutPtrs);
@@ -281,7 +398,8 @@ static int luaCreatePipelinePtr(lua_State *pLuaState)
                                            getFieldPointer(pLuaState, 2, "pShader"),
                                            checkFieldString(pLuaState, 2, "vertexEntryPoint"),
                                            checkFieldString(pLuaState, 2, "fragmentEntryPoint"),
-                                           vertexAttributeCount, instanceAttributeCount, attributeLocations, attributeFormats, attributeOffsets, vertexStride, instanceStride,
+                                           getFieldPointer(pLuaState, 2, "pVertexFormat"),
+                                           getFieldPointer(pLuaState, 2, "pInstanceFormat"),
                                            bindGroupLayoutCount, bindGroupLayoutPtrs,
                                            colorAttachmentCount, colorAttachmentPtrs,
                                            (uint32_t)checkFieldInteger(pLuaState, 2, "cullMode"),
@@ -382,6 +500,8 @@ void tknRegisterLuaBindings(lua_State *pLuaState)
         {"tknGetSwapchainAttachmentPtr", luaGetSwapchainAttachmentPtr},
         {"tknCreateAttachmentPtr", luaCreateAttachmentPtr},
         {"tknDestroyAttachmentPtr", luaDestroyAttachmentPtr},
+        {"tknCreateFormatPtr", luaCreateFormatPtr},
+        {"tknDestroyFormatPtr", luaDestroyFormatPtr},
         {"tknCreateUniformBufferPtr", luaCreateUniformBufferPtr},
         {"tknDestroyUniformBufferPtr", luaDestroyUniformBufferPtr},
         {"tknUpdateUniformBufferPtr", luaUpdateUniformBufferPtr},
@@ -408,6 +528,8 @@ void tknRegisterLuaBindings(lua_State *pLuaState)
         {"tknDrawMeshPtr", luaDrawMeshPtr},
         {NULL, NULL},
     };
+    lua_newtable(pLuaState);
+    lua_setfield(pLuaState, LUA_REGISTRYINDEX, formatFieldsKey);
     luaL_newlib(pLuaState, functions);
     lua_setglobal(pLuaState, "tkn");
 }

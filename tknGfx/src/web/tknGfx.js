@@ -34,11 +34,8 @@ addToLibrary({
     // ───────────── Enum value -> WebGPU string (indices are the explicit enum values in tknGfx.h) ─────────────
     // Indexed by the Vulkan values (assets/lua/tknConstants.lua)
     $tknTextureFormats: JSON.stringify({ 37: 'rgba8unorm', 97: 'rgba16float', 126: 'depth32float' }),
-    // The 32-bit vertex formats, by VkFormat
-    $tknVertexFormats: JSON.stringify({
-        98: 'uint32', 99: 'sint32', 100: 'float32', 101: 'uint32x2', 102: 'sint32x2', 103: 'float32x2',
-        104: 'uint32x3', 105: 'sint32x3', 106: 'float32x3', 107: 'uint32x4', 108: 'sint32x4', 109: 'float32x4',
-    }),
+    // The types of format fields, by the VkFormat of one value: the vertex format of one value, 'x<count>' following for more
+    $tknTypes: JSON.stringify({ 98: 'uint32', 99: 'sint32', 100: 'float32' }),
     $tknIndexFormats: JSON.stringify(['uint16', 'uint32']),
     $tknCullModes: JSON.stringify(['none', 'front', 'back']),
     $tknCompareFunctions: JSON.stringify(['never', 'less', 'equal', 'less-equal', 'greater', 'not-equal', 'greater-equal', 'always']),
@@ -173,12 +170,52 @@ addToLibrary({
         tknDrop(pAttachment);
     },
 
+    // ───────────── Format ─────────────
+    // An element is its fields' values one after another, of 4 bytes each
+    tknCreateFormatPtr__deps: ['$tknPut', '$tknFail', '$tknTypes', '$HEAPU32'],
+    tknCreateFormatPtr: (pTknGfx, fieldCount, types, counts) => {
+        const fields = [];
+        let valueCount = 0;
+        for (let fieldIndex = 0; fieldIndex < fieldCount; fieldIndex++) {
+            const type = tknTypes[HEAPU32[(types >> 2) + fieldIndex]] ?? tknFail(`field ${fieldIndex} has no type ${HEAPU32[(types >> 2) + fieldIndex]}`);
+            const count = HEAPU32[(counts >> 2) + fieldIndex];
+            fields.push({ type, count });
+            valueCount += count;
+        }
+        return tknPut({ fields, valueCount, stride: 4 * valueCount });
+    },
+
+    tknDestroyFormatPtr__deps: ['$tknDrop'],
+    tknDestroyFormatPtr: (pTknGfx, pFormat) => tknDrop(pFormat),
+
+    // The bytes of elementCount elements of format, from their values (doubles). An integer field keeps the low 32 bits
+    // of the value, as string.pack: storing into a Uint32Array wraps it so.
+    $tknPackElements__deps: ['$HEAPF64'],
+    $tknPackElements: (format, elementCount, values) => {
+        const valueTotal = format.valueCount * elementCount;
+        const floats = new Float32Array(valueTotal);
+        const integers = new Uint32Array(floats.buffer);
+        const firstValue = values >> 3;
+        let valueIndex = 0;
+        for (let elementIndex = 0; elementIndex < elementCount; elementIndex++) {
+            for (const { type, count } of format.fields) {
+                const target = type === 'float32' ? floats : integers;
+                for (let componentIndex = 0; componentIndex < count; componentIndex++, valueIndex++) {
+                    target[valueIndex] = HEAPF64[firstValue + valueIndex];
+                }
+            }
+        }
+        return new Uint8Array(floats.buffer);
+    },
+
     // ───────────── Uniform buffer ─────────────
     tknCreateUniformBufferPtr__deps: ['$tknGet', '$tknPut'],
-    tknCreateUniformBufferPtr: (pTknGfx, size) => {
+    tknCreateUniformBufferPtr: (pTknGfx, pFormat) => {
+        const format = tknGet(pFormat);
         const usage = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
-        // Rounded up to 16 bytes as on Vulkan (tknUniformBuffer.c), where tint reads uniforms as whole vec4s
-        return tknPut({ buffer: tknGet(pTknGfx).device.createBuffer({ size: Math.ceil(size / 16) * 16, usage }), bindGroups: new Set() });
+        // The size of the WGSL struct, which WGSL rounds up to 16 bytes, as on Vulkan (tknUniformBuffer.c)
+        const buffer = tknGet(pTknGfx).device.createBuffer({ size: Math.ceil(format.stride / 16) * 16, usage });
+        return tknPut({ format, buffer, bindGroups: new Set() });
     },
 
     // The bind groups that read it read the empty uniform buffer from then on
@@ -191,9 +228,10 @@ addToLibrary({
     },
 
     // The data is copied now and is visible to the GPU work submitted after this call
-    tknUpdateUniformBufferPtr__deps: ['$tknGet', '$HEAPU8'],
-    tknUpdateUniformBufferPtr: (pTknGfx, pUniformBuffer, data, size) => {
-        tknGet(pTknGfx).device.queue.writeBuffer(tknGet(pUniformBuffer).buffer, 0, HEAPU8, data, size);
+    tknUpdateUniformBufferPtr__deps: ['$tknGet', '$tknPackElements'],
+    tknUpdateUniformBufferPtr: (pTknGfx, pUniformBuffer, values) => {
+        const uniformBuffer = tknGet(pUniformBuffer);
+        tknGet(pTknGfx).device.queue.writeBuffer(uniformBuffer.buffer, 0, tknPackElements(uniformBuffer.format, 1, values));
     },
 
     // ───────────── Shader ─────────────
@@ -212,28 +250,31 @@ addToLibrary({
     tknDestroyShaderPtr: (pTknGfx, pShader) => tknDrop(pShader),
 
     // ───────────── Mesh and instance buffer ─────────────
-    // writeBuffer into a buffer that grows: past its size it is replaced by one at least twice as large. The old one is
-    // destroyed after the frame is submitted, so the draws recorded before keep it. writeBuffer needs a multiple of 4 bytes.
-    $tknWriteBuffer__deps: ['$HEAPU8'],
-    $tknWriteBuffer: (tknGfx, buffer, usage, data, size) => {
-        if (size === 0) return buffer;
-        const paddedSize = (size + 3) & ~3;
+    // writeBuffer of bytes into a buffer that grows: past its size it is replaced by one at least twice as large. The old
+    // one is destroyed after the frame is submitted, so the draws recorded before keep it. writeBuffer needs a multiple
+    // of 4 bytes.
+    $tknWriteBuffer: (tknGfx, buffer, usage, bytes) => {
+        if (bytes.length === 0) return buffer;
+        const paddedSize = (bytes.length + 3) & ~3;
         if (buffer === null || paddedSize > buffer.size) {
             if (buffer !== null) tknGfx.retiredBuffers.push(buffer);
             const capacity = buffer === null ? paddedSize : Math.max(paddedSize, buffer.size * 2);
             buffer = tknGfx.device.createBuffer({ size: capacity, usage: usage | GPUBufferUsage.COPY_DST });
         }
-        const bytes = new Uint8Array(paddedSize);
-        bytes.set(HEAPU8.subarray(data, data + size));
+        if (paddedSize !== bytes.length) {
+            const paddedBytes = new Uint8Array(paddedSize);
+            paddedBytes.set(bytes);
+            bytes = paddedBytes;
+        }
         tknGfx.device.queue.writeBuffer(buffer, 0, bytes);
         return buffer;
     },
 
     // indexFormat is a VkIndexType
-    tknCreateMeshPtr__deps: ['$tknPut', '$tknIndexFormats', 'tknUpdateMeshPtr'],
-    tknCreateMeshPtr: (pTknGfx, vertices, verticesSize, indexFormat, indices, indexCount) => {
-        const pMesh = tknPut({ vertexBuffer: null, indexBuffer: null, indexFormat: tknIndexFormats[indexFormat], indexCount: 0 });
-        _tknUpdateMeshPtr(pTknGfx, pMesh, vertices, verticesSize, indices, indexCount);
+    tknCreateMeshPtr__deps: ['$tknGet', '$tknPut', '$tknIndexFormats', 'tknUpdateMeshPtr'],
+    tknCreateMeshPtr: (pTknGfx, pVertexFormat, vertexCount, vertices, indexFormat, indexCount, indices) => {
+        const pMesh = tknPut({ format: tknGet(pVertexFormat), vertexBuffer: null, indexBuffer: null, indexFormat: tknIndexFormats[indexFormat], indexCount: 0 });
+        _tknUpdateMeshPtr(pTknGfx, pMesh, vertexCount, vertices, indexCount, indices);
         return pMesh;
     },
 
@@ -245,19 +286,21 @@ addToLibrary({
         tknDrop(pMesh);
     },
 
-    tknUpdateMeshPtr__deps: ['$tknGet', '$tknWriteBuffer'],
-    tknUpdateMeshPtr: (pTknGfx, pMesh, vertices, verticesSize, indices, indexCount) => {
+    tknUpdateMeshPtr__deps: ['$tknGet', '$tknWriteBuffer', '$tknPackElements', '$HEAPU32'],
+    tknUpdateMeshPtr: (pTknGfx, pMesh, vertexCount, vertices, indexCount, indices) => {
         const tknGfx = tknGet(pTknGfx);
         const mesh = tknGet(pMesh);
-        mesh.vertexBuffer = tknWriteBuffer(tknGfx, mesh.vertexBuffer, GPUBufferUsage.VERTEX, vertices, verticesSize);
-        mesh.indexBuffer = tknWriteBuffer(tknGfx, mesh.indexBuffer, GPUBufferUsage.INDEX, indices, indexCount * (mesh.indexFormat === 'uint16' ? 2 : 4));
+        mesh.vertexBuffer = tknWriteBuffer(tknGfx, mesh.vertexBuffer, GPUBufferUsage.VERTEX, tknPackElements(mesh.format, vertexCount, vertices));
+        const indexArray = HEAPU32.subarray(indices >> 2, (indices >> 2) + indexCount);
+        const indexBytes = new Uint8Array((mesh.indexFormat === 'uint16' ? Uint16Array.from(indexArray) : indexArray.slice()).buffer);
+        mesh.indexBuffer = tknWriteBuffer(tknGfx, mesh.indexBuffer, GPUBufferUsage.INDEX, indexBytes);
         mesh.indexCount = indexCount;
     },
 
-    tknCreateInstancePtr__deps: ['$tknPut', 'tknUpdateInstancePtr'],
-    tknCreateInstancePtr: (pTknGfx, instances, instancesSize, instanceCount) => {
-        const pInstance = tknPut({ buffer: null, instanceCount: 0 });
-        _tknUpdateInstancePtr(pTknGfx, pInstance, instances, instancesSize, instanceCount);
+    tknCreateInstancePtr__deps: ['$tknGet', '$tknPut', 'tknUpdateInstancePtr'],
+    tknCreateInstancePtr: (pTknGfx, pInstanceFormat, instanceCount, instances) => {
+        const pInstance = tknPut({ format: tknGet(pInstanceFormat), buffer: null, instanceCount: 0 });
+        _tknUpdateInstancePtr(pTknGfx, pInstance, instanceCount, instances);
         return pInstance;
     },
 
@@ -267,10 +310,10 @@ addToLibrary({
         tknDrop(pInstance);
     },
 
-    tknUpdateInstancePtr__deps: ['$tknGet', '$tknWriteBuffer'],
-    tknUpdateInstancePtr: (pTknGfx, pInstance, instances, instancesSize, instanceCount) => {
+    tknUpdateInstancePtr__deps: ['$tknGet', '$tknWriteBuffer', '$tknPackElements'],
+    tknUpdateInstancePtr: (pTknGfx, pInstance, instanceCount, instances) => {
         const instance = tknGet(pInstance);
-        instance.buffer = tknWriteBuffer(tknGet(pTknGfx), instance.buffer, GPUBufferUsage.VERTEX, instances, instancesSize);
+        instance.buffer = tknWriteBuffer(tknGet(pTknGfx), instance.buffer, GPUBufferUsage.VERTEX, tknPackElements(instance.format, instanceCount, instances));
         instance.instanceCount = instanceCount;
     },
 
@@ -357,29 +400,27 @@ addToLibrary({
     },
 
     // ───────────── Pipeline ─────────────
-    tknCreatePipelinePtr__deps: ['$tknGet', '$tknPut', '$tknFail', '$tknVertexFormats', '$tknCullModes', '$tknCompareFunctions', '$UTF8ToString', '$HEAPU32'],
-    // Slot 0 is the mesh's vertex buffer, slot 1 the instance buffer
-    tknCreatePipelinePtr: (pTknGfx, pShader, vertexEntryPoint, fragmentEntryPoint,
-        vertexAttributeCount, instanceAttributeCount, attributeLocations, attributeFormats, attributeOffsets, vertexStride, instanceStride,
+    tknCreatePipelinePtr__deps: ['$tknGet', '$tknPut', '$tknFail', '$tknCullModes', '$tknCompareFunctions', '$UTF8ToString', '$HEAPU32'],
+    // Slot 0 is the mesh's vertex buffer, slot 1 the instance buffer. The fields of the formats are at @location 0, 1, ...
+    tknCreatePipelinePtr: (pTknGfx, pShader, vertexEntryPoint, fragmentEntryPoint, pVertexFormat, pInstanceFormat,
         bindGroupLayoutCount, bindGroupLayoutPtrs, colorAttachmentCount, colorAttachmentPtrs, cullMode, pDepthAttachment, depthWriteEnabled, depthCompareFunction) => {
         const device = tknGet(pTknGfx).device;
         const shader = tknGet(pShader);
         const module = shader.module;
-        const attributes = (first, count) => {
-            const list = [];
-            for (let attributeIndex = first; attributeIndex < first + count; attributeIndex++) {
-                list.push({
-                    shaderLocation: HEAPU32[(attributeLocations >> 2) + attributeIndex],
-                    format: tknVertexFormats[HEAPU32[(attributeFormats >> 2) + attributeIndex]],
-                    offset: HEAPU32[(attributeOffsets >> 2) + attributeIndex],
-                });
+        let shaderLocation = 0;
+        const bufferLayout = (pFormat, stepMode) => {
+            if (pFormat === 0) return null;
+            const format = tknGet(pFormat);
+            const attributes = [];
+            let offset = 0;
+            for (const { type, count } of format.fields) {
+                if (count < 1 || count > 4) tknFail(`a vertex attribute of ${count} values, at most 4`);
+                attributes.push({ shaderLocation: shaderLocation++, format: count === 1 ? type : `${type}x${count}`, offset });
+                offset += 4 * count;
             }
-            return list;
+            return { arrayStride: format.stride, stepMode, attributes };
         };
-        const buffers = [
-            vertexAttributeCount > 0 ? { arrayStride: vertexStride, stepMode: 'vertex', attributes: attributes(0, vertexAttributeCount) } : null,
-            instanceAttributeCount > 0 ? { arrayStride: instanceStride, stepMode: 'instance', attributes: attributes(vertexAttributeCount, instanceAttributeCount) } : null,
-        ];
+        const buffers = [bufferLayout(pVertexFormat, 'vertex'), bufferLayout(pInstanceFormat, 'instance')];
         const bindGroupLayouts = [];
         for (let layoutIndex = 0; layoutIndex < bindGroupLayoutCount; layoutIndex++) {
             bindGroupLayouts.push(tknGet(HEAPU32[(bindGroupLayoutPtrs >> 2) + layoutIndex]).layout);

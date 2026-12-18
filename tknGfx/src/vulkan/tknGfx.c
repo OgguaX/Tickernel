@@ -374,7 +374,7 @@ void *tknCreateGfxPtr(void *pPlatformContext)
     tknCreateSwapchain(pGfx, pVulkanPlatformContext->width, pVulkanPlatformContext->height);
 
     pGfx->attachmentPtrHashSet = tknCreateHashSet();
-    pGfx->pEmptyUniformBuffer = tknCreateUniformBufferPtr(pGfx, TKN_MAX_UNIFORM_BINDING_SIZE);
+    pGfx->pEmptyUniformBuffer = tknCreateUniformBuffer(pGfx, NULL, TKN_MAX_UNIFORM_BINDING_SIZE);
     pGfx->emptyAttachment.vkFormat = VK_FORMAT_R8G8B8A8_UNORM;
     pGfx->emptyAttachment.vkImageAspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
     pGfx->emptyAttachment.bindGroupPtrHashSet = tknCreateHashSet();

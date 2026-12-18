@@ -9,7 +9,7 @@ const GLOBAL_GROUP = 0; // Once per frame, the same for every pass
 const PASS_GROUP = 1; // Once per render pass
 const PIPELINE_GROUP = 2; // Once per pipeline: its own resources, as a material's textures
 
-struct Global { // Must match packGlobal in main.lua
+struct Global { // Laid out by globalFields in main.lua
     view: mat4x4f, // World to view: the view looks down -z, the world is z-up
     projection: mat4x4f, // View to clip, depth from 0 at near to 1 at far
     time: f32, // Seconds since the start
@@ -17,7 +17,7 @@ struct Global { // Must match packGlobal in main.lua
 @group(GLOBAL_GROUP) @binding(0) var<uniform> global: Global;
 
 
-struct Voxel { // An instance, laid out by voxelInstanceBufferLayout in main.lua
+struct Voxel { // An instance, laid out by voxelInstanceFields in main.lua
     @location(1) position: vec3f, // The voxel's center
     @location(2) color: u32, // RGBA8, red in the lowest byte
     @location(3) normalMask: u32, // Bit i set: neighbor i of the tvox order is empty. Bits 0 to 5: -x +x -y +y -z +z

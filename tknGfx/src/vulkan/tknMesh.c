@@ -1,11 +1,12 @@
 #include "tknGfxInternal.h"
 
 // indexFormat is a VkIndexType
-void *tknCreateMeshPtr(void *pTknGfx, const void *vertices, uint32_t verticesSize, uint32_t indexFormat, const void *indices, uint32_t indexCount)
+void *tknCreateMeshPtr(void *pTknGfx, void *pVertexFormat, uint32_t vertexCount, const double *vertices, uint32_t indexFormat, uint32_t indexCount, const uint32_t *indices)
 {
     TknMesh *pTknMesh = tknCalloc(1, sizeof(TknMesh));
+    pTknMesh->pTknFormat = (TknFormat *)pVertexFormat;
     pTknMesh->vkIndexType = (VkIndexType)indexFormat;
-    tknUpdateMeshPtr(pTknGfx, pTknMesh, vertices, verticesSize, indices, indexCount);
+    tknUpdateMeshPtr(pTknGfx, pTknMesh, vertexCount, vertices, indexCount, indices);
     return pTknMesh;
 }
 
@@ -19,12 +20,26 @@ void tknDestroyMeshPtr(void *pTknGfx, void *pMesh)
     tknFree(pTknMesh);
 }
 
-void tknUpdateMeshPtr(void *pTknGfx, void *pMesh, const void *vertices, uint32_t verticesSize, const void *indices, uint32_t indexCount)
+void tknUpdateMeshPtr(void *pTknGfx, void *pMesh, uint32_t vertexCount, const double *vertices, uint32_t indexCount, const uint32_t *indices)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknMesh *pTknMesh = (TknMesh *)pMesh;
-    VkDeviceSize indexSize = VK_INDEX_TYPE_UINT16 == pTknMesh->vkIndexType ? sizeof(uint16_t) : sizeof(uint32_t);
-    tknWriteBuffer(pGfx, &pTknMesh->vertexBuffer, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, false, vertices, verticesSize);
-    tknWriteBuffer(pGfx, &pTknMesh->indexBuffer, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, false, indices, indexSize * indexCount);
+    void *vertexData = tknPackElements(pTknMesh->pTknFormat, vertexCount, vertices);
+    tknWriteBuffer(pGfx, &pTknMesh->vertexBuffer, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, false, vertexData, (VkDeviceSize)pTknMesh->pTknFormat->stride * vertexCount);
+    tknFree(vertexData);
+    if (VK_INDEX_TYPE_UINT16 == pTknMesh->vkIndexType)
+    {
+        uint16_t *indexData = tknMalloc(sizeof(uint16_t) * indexCount);
+        for (uint32_t indexIndex = 0; indexIndex < indexCount; indexIndex++)
+        {
+            indexData[indexIndex] = (uint16_t)indices[indexIndex];
+        }
+        tknWriteBuffer(pGfx, &pTknMesh->indexBuffer, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, false, indexData, sizeof(uint16_t) * indexCount);
+        tknFree(indexData);
+    }
+    else
+    {
+        tknWriteBuffer(pGfx, &pTknMesh->indexBuffer, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, false, indices, sizeof(uint32_t) * indexCount);
+    }
     pTknMesh->indexCount = indexCount;
 }

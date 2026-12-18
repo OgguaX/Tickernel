@@ -1,13 +1,10 @@
 #include "tknGfxInternal.h"
 
-// Host-visible and mapped for its whole life: an update is a copy into it
-void *tknCreateUniformBufferPtr(void *pTknGfx, uint32_t size)
+// Host-visible and mapped for its whole life: an update is a copy into it. pTknFormat NULL makes one never updated, of size
+TknUniformBuffer *tknCreateUniformBuffer(TknGfx *pGfx, TknFormat *pTknFormat, uint32_t size)
 {
-    TknGfx *pGfx = (TknGfx *)pTknGfx;
-    // As Dawn: tint reads a uniform struct as whole vec4s, so the buffer is rounded up to 16 bytes and a buffer the size
-    // of the WGSL struct holds all that is read
-    size = (size + 15) & ~15u;
     TknUniformBuffer *pTknUniformBuffer = tknMalloc(sizeof(TknUniformBuffer));
+    pTknUniformBuffer->pTknFormat = pTknFormat;
     pTknUniformBuffer->size = size;
     pTknUniformBuffer->bindGroupPtrHashSet = tknCreateHashSet();
     VkBufferCreateInfo vkBufferCreateInfo = {
@@ -32,6 +29,13 @@ void *tknCreateUniformBufferPtr(void *pTknGfx, uint32_t size)
     return pTknUniformBuffer;
 }
 
+void *tknCreateUniformBufferPtr(void *pTknGfx, void *pFormat)
+{
+    TknFormat *pTknFormat = (TknFormat *)pFormat;
+    // The size of the WGSL struct, which WGSL rounds up to 16 bytes: tint reads it as whole vec4s (as Dawn)
+    return tknCreateUniformBuffer((TknGfx *)pTknGfx, pTknFormat, (pTknFormat->stride + 15) & ~15u);
+}
+
 void tknDestroyUniformBuffer(TknGfx *pGfx, TknUniformBuffer *pTknUniformBuffer)
 {
     tknDestroyHashSet(pTknUniformBuffer->bindGroupPtrHashSet);
@@ -52,11 +56,12 @@ void tknDestroyUniformBufferPtr(void *pTknGfx, void *pUniformBuffer)
 
 // WebGPU's writeBuffer: the data is seen by the work submitted after this call. A submitted frame may still read the
 // buffer, so it is waited for first; while a frame is recorded nothing is in flight and the wait returns at once.
-void tknUpdateUniformBufferPtr(void *pTknGfx, void *pUniformBuffer, const void *data, uint32_t size)
+void tknUpdateUniformBufferPtr(void *pTknGfx, void *pUniformBuffer, const double *values)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknUniformBuffer *pTknUniformBuffer = (TknUniformBuffer *)pUniformBuffer;
-    tknAssert(size <= pTknUniformBuffer->size, "Uniform buffer update of %u bytes into %u bytes", size, pTknUniformBuffer->size);
+    void *data = tknPackElements(pTknUniformBuffer->pTknFormat, 1, values);
     tknWaitForFrame(pGfx);
-    memcpy(pTknUniformBuffer->pMappedData, data, size);
+    memcpy(pTknUniformBuffer->pMappedData, data, pTknUniformBuffer->pTknFormat->stride);
+    tknFree(data);
 }

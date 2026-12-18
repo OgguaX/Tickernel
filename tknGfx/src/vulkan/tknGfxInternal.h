@@ -47,8 +47,19 @@ typedef struct TknAttachment
     TknHashSet bindGroupPtrHashSet; // The bind groups that sample it: rewritten when it is resized or destroyed
 } TknAttachment;
 
+// The types are VkFormats of one 32-bit value: VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT or VK_FORMAT_R32_SFLOAT
+typedef struct TknFormat
+{
+    uint32_t fieldCount;
+    VkFormat *types;
+    uint32_t *counts;
+    uint32_t valueCount; // Of an element: the sum of the counts
+    uint32_t stride; // The size of an element
+} TknFormat;
+
 typedef struct TknUniformBuffer
 {
+    TknFormat *pTknFormat;
     VkBuffer vkBuffer;
     VkDeviceMemory vkDeviceMemory;
     void *pMappedData;
@@ -76,6 +87,7 @@ typedef struct TknRetiredBuffer
 // Device-local: written through a staging buffer, as it changes rarely
 typedef struct TknMesh
 {
+    TknFormat *pTknFormat;
     TknBuffer vertexBuffer;
     TknBuffer indexBuffer;
     VkIndexType vkIndexType;
@@ -85,6 +97,7 @@ typedef struct TknMesh
 // Host-visible: written with a copy, as it may change every frame
 typedef struct TknInstance
 {
+    TknFormat *pTknFormat;
     TknBuffer buffer;
     uint32_t instanceCount;
 } TknInstance;
@@ -175,10 +188,13 @@ void tknDestroyRetiredBuffers(TknGfx *pGfx);
 // WebGPU frees a destroyed object once the GPU is done with it: this waits for the submitted frame
 void tknWaitForFrame(TknGfx *pGfx);
 
+void *tknPackElements(TknFormat *pTknFormat, uint32_t elementCount, const double *values);
+
 void tknTransitionAttachment(VkCommandBuffer vkCommandBuffer, TknAttachment *pTknAttachment, VkImageLayout newLayout);
 void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExtent2D vkExtent);
 void tknDestroyAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment);
 
 void tknWriteBindGroup(TknGfx *pGfx, TknBindGroup *pTknBindGroup);
 void tknUnbindResource(TknGfx *pGfx, TknHashSet *pBindGroupPtrHashSet, void *pResource, void *pEmptyResource);
+TknUniformBuffer *tknCreateUniformBuffer(TknGfx *pGfx, TknFormat *pTknFormat, uint32_t size);
 void tknDestroyUniformBuffer(TknGfx *pGfx, TknUniformBuffer *pTknUniformBuffer);
