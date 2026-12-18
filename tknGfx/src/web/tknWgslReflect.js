@@ -7,6 +7,7 @@
 //   bindings: the resources the entry point uses, directly or through the functions it calls, each
 //     {group, binding, buffer: {type: 'uniform', size}}: size is the WGSL SizeOf of the variable's type, or
 //     {group, binding, texture: {sampleType, viewDimension, multisampled}}, as WebGPU's GPUBindGroupLayoutEntry, or
+//     {group, binding, sampler: {type: 'filtering'}}, or
 //     {group, binding, unsupported}: a resource of another kind, unsupported naming its address space or type
 function tknWgslReflect(code) {
     // ───────────── Tokens ─────────────
@@ -332,6 +333,10 @@ function tknWgslReflect(code) {
             return binding;
         }
         const type = resolveType(variable.type);
+        if (variable.addressSpace === 'handle' && type.name === 'sampler') {
+            binding.sampler = { type: 'filtering' };
+            return binding;
+        }
         const texture = textureTypes[type.name];
         if (variable.addressSpace !== 'handle' || !texture) {
             binding.unsupported = variable.addressSpace !== 'handle' ? variable.addressSpace : type.name;

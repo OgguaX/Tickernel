@@ -33,7 +33,12 @@ addToLibrary({
 
     // ───────────── Enum value -> WebGPU string (indices are the explicit enum values in tknGfx.h) ─────────────
     // Indexed by the Vulkan values (assets/lua/tknConstants.lua)
-    $tknTextureFormats: JSON.stringify({ 37: 'rgba8unorm', 97: 'rgba16float', 126: 'depth32float' }),
+    $tknTextureFormats: JSON.stringify({ 9: 'r8unorm', 37: 'rgba8unorm', 97: 'rgba16float', 126: 'depth32float' }),
+    $tknTexelSizes: JSON.stringify({ r8unorm: 1, rgba8unorm: 4, rgba16float: 8 }), // Of the formats of textures
+    $tknFilters: JSON.stringify({ 1: 'linear' }),
+    $tknAddressModes: JSON.stringify({ 2: 'clamp-to-edge' }),
+    $tknBlendOperations: JSON.stringify({ 0: 'add' }),
+    $tknBlendFactors: JSON.stringify({ 0: 'zero', 1: 'one', 6: 'src-alpha', 7: 'one-minus-src-alpha' }),
     // The types of format fields, by the VkFormat of one value: the vertex format of one value, 'x<count>' following for more
     $tknTypes: JSON.stringify({ 98: 'uint32', 99: 'sint32', 100: 'float32' }),
     $tknIndexFormats: JSON.stringify(['uint16', 'uint32']),
@@ -88,6 +93,7 @@ addToLibrary({
             buffer: device.createBuffer({ size: tknMaxUniformBindingSize, usage: GPUBufferUsage.UNIFORM }),
             bindGroups: new Set(),
         };
+        tknGfx.emptySampler = { sampler: device.createSampler(), bindGroups: new Set() };
         tknGfx.emptyAttachments = {};
         for (const [sampleType, format] of [['float', 'rgba8unorm'], ['depth', 'depth32float']]) {
             tknGfx.emptyAttachments[sampleType] = { format, texture: null, view: null, bindGroups: new Set() };
@@ -170,6 +176,51 @@ addToLibrary({
         tknDrop(pAttachment);
     },
 
+    // ───────────── Texture and sampler ─────────────
+    // Sampled as an attachment is, so the bind groups treat both alike
+    tknCreateTexturePtr__deps: ['$tknGet', '$tknPut', '$tknTextureFormats'],
+    tknCreateTexturePtr: (pTknGfx, textureFormat, width, height) => {
+        const format = tknTextureFormats[textureFormat];
+        const texture = tknGet(pTknGfx).device.createTexture({ size: [width, height], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+        return tknPut({ format, texture, view: texture.createView(), bindGroups: new Set() });
+    },
+
+    // The bind groups that sample it sample an empty texture from then on
+    tknDestroyTexturePtr__deps: ['$tknGet', '$tknDrop', '$tknUnbindResource'],
+    tknDestroyTexturePtr: (pTknGfx, pTexture) => {
+        const texture = tknGet(pTexture);
+        tknUnbindResource(tknGet(pTknGfx), texture);
+        texture.texture.destroy();
+        tknDrop(pTexture);
+    },
+
+    tknUpdateTexturePtr__deps: ['$tknGet', '$tknFail', '$tknTexelSizes', '$HEAPU8'],
+    tknUpdateTexturePtr: (pTknGfx, pTexture, x, y, width, height, data, size) => {
+        const texture = tknGet(pTexture);
+        const bytesPerRow = tknTexelSizes[texture.format] * width;
+        if (size !== bytesPerRow * height) tknFail(`texture update of ${size} bytes, ${width} x ${height} texels are ${bytesPerRow * height}`);
+        if (size === 0) return;
+        tknGet(pTknGfx).device.queue.writeTexture({ texture: texture.texture, origin: [x, y] }, HEAPU8.subarray(data, data + size), { bytesPerRow, rowsPerImage: height }, [width, height]);
+    },
+
+    tknCreateSamplerPtr__deps: ['$tknGet', '$tknPut', '$tknFilters', '$tknAddressModes'],
+    tknCreateSamplerPtr: (pTknGfx, magFilter, minFilter, addressModeU, addressModeV) => {
+        const sampler = tknGet(pTknGfx).device.createSampler({
+            magFilter: tknFilters[magFilter],
+            minFilter: tknFilters[minFilter],
+            addressModeU: tknAddressModes[addressModeU],
+            addressModeV: tknAddressModes[addressModeV],
+        });
+        return tknPut({ sampler, bindGroups: new Set() });
+    },
+
+    // The bind groups that use it use the empty sampler from then on
+    tknDestroySamplerPtr__deps: ['$tknGet', '$tknDrop', '$tknUnbindResource'],
+    tknDestroySamplerPtr: (pTknGfx, pSampler) => {
+        tknUnbindResource(tknGet(pTknGfx), tknGet(pSampler));
+        tknDrop(pSampler);
+    },
+
     // ───────────── Format ─────────────
     // An element is its fields' values one after another, of 4 bytes each
     tknCreateFormatPtr__deps: ['$tknPut', '$tknFail', '$tknTypes', '$HEAPU32'],
@@ -182,11 +233,16 @@ addToLibrary({
             fields.push({ type, count });
             valueCount += count;
         }
-        return tknPut({ fields, valueCount, stride: 4 * valueCount });
+        // references: the meshes, instances and uniform buffers made with it, which it must outlive
+        return tknPut({ fields, valueCount, stride: 4 * valueCount, references: new Set() });
     },
 
-    tknDestroyFormatPtr__deps: ['$tknDrop'],
-    tknDestroyFormatPtr: (pTknGfx, pFormat) => tknDrop(pFormat),
+    tknDestroyFormatPtr__deps: ['$tknGet', '$tknDrop', '$tknFail'],
+    tknDestroyFormatPtr: (pTknGfx, pFormat) => {
+        const format = tknGet(pFormat);
+        if (format.references.size > 0) tknFail(`format destroyed with ${format.references.size} meshes, instances or uniform buffers made with it`);
+        tknDrop(pFormat);
+    },
 
     // The bytes of elementCount elements of format, from their values (doubles). An integer field keeps the low 32 bits
     // of the value, as string.pack: storing into a Uint32Array wraps it so.
@@ -215,7 +271,9 @@ addToLibrary({
         const usage = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
         // The size of the WGSL struct, which WGSL rounds up to 16 bytes, as on Vulkan (tknUniformBuffer.c)
         const buffer = tknGet(pTknGfx).device.createBuffer({ size: Math.ceil(format.stride / 16) * 16, usage });
-        return tknPut({ format, buffer, bindGroups: new Set() });
+        const uniformBuffer = { format, buffer, bindGroups: new Set() };
+        format.references.add(uniformBuffer);
+        return tknPut(uniformBuffer);
     },
 
     // The bind groups that read it read the empty uniform buffer from then on
@@ -223,6 +281,7 @@ addToLibrary({
     tknDestroyUniformBufferPtr: (pTknGfx, pUniformBuffer) => {
         const uniformBuffer = tknGet(pUniformBuffer);
         tknUnbindResource(tknGet(pTknGfx), uniformBuffer);
+        uniformBuffer.format.references.delete(uniformBuffer);
         uniformBuffer.buffer.destroy();
         tknDrop(pUniformBuffer);
     },
@@ -250,17 +309,19 @@ addToLibrary({
     tknDestroyShaderPtr: (pTknGfx, pShader) => tknDrop(pShader),
 
     // ───────────── Mesh and instance buffer ─────────────
-    // writeBuffer of bytes into a buffer that grows: past its size it is replaced by one at least twice as large. The old
-    // one is destroyed after the frame is submitted, so the draws recorded before keep it. writeBuffer needs a multiple
-    // of 4 bytes.
+    // A new empty buffer of at least size bytes and twice the old one's size. The old one is destroyed after the frame
+    // is submitted, so the draws recorded before keep it.
+    $tknGrowBuffer: (tknGfx, buffer, usage, size) => {
+        if (buffer !== null) tknGfx.retiredBuffers.push(buffer);
+        return tknGfx.device.createBuffer({ size: buffer === null ? size : Math.max(size, buffer.size * 2), usage: usage | GPUBufferUsage.COPY_DST });
+    },
+
+    // writeBuffer of bytes into a buffer that grows (tknGrowBuffer). writeBuffer needs a multiple of 4 bytes.
+    $tknWriteBuffer__deps: ['$tknGrowBuffer'],
     $tknWriteBuffer: (tknGfx, buffer, usage, bytes) => {
         if (bytes.length === 0) return buffer;
         const paddedSize = (bytes.length + 3) & ~3;
-        if (buffer === null || paddedSize > buffer.size) {
-            if (buffer !== null) tknGfx.retiredBuffers.push(buffer);
-            const capacity = buffer === null ? paddedSize : Math.max(paddedSize, buffer.size * 2);
-            buffer = tknGfx.device.createBuffer({ size: capacity, usage: usage | GPUBufferUsage.COPY_DST });
-        }
+        if (buffer === null || paddedSize > buffer.size) buffer = tknGrowBuffer(tknGfx, buffer, usage, paddedSize);
         if (paddedSize !== bytes.length) {
             const paddedBytes = new Uint8Array(paddedSize);
             paddedBytes.set(bytes);
@@ -273,7 +334,9 @@ addToLibrary({
     // indexFormat is a VkIndexType
     tknCreateMeshPtr__deps: ['$tknGet', '$tknPut', '$tknIndexFormats', 'tknUpdateMeshPtr'],
     tknCreateMeshPtr: (pTknGfx, pVertexFormat, vertexCount, vertices, indexFormat, indexCount, indices) => {
-        const pMesh = tknPut({ format: tknGet(pVertexFormat), vertexBuffer: null, indexBuffer: null, indexFormat: tknIndexFormats[indexFormat], indexCount: 0 });
+        const mesh = { format: tknGet(pVertexFormat), vertexBuffer: null, indexBuffer: null, indexFormat: tknIndexFormats[indexFormat], indexCount: 0 };
+        mesh.format.references.add(mesh);
+        const pMesh = tknPut(mesh);
         _tknUpdateMeshPtr(pTknGfx, pMesh, vertexCount, vertices, indexCount, indices);
         return pMesh;
     },
@@ -281,6 +344,7 @@ addToLibrary({
     tknDestroyMeshPtr__deps: ['$tknGet', '$tknDrop'],
     tknDestroyMeshPtr: (pTknGfx, pMesh) => {
         const mesh = tknGet(pMesh);
+        mesh.format.references.delete(mesh);
         mesh.vertexBuffer?.destroy();
         mesh.indexBuffer?.destroy();
         tknDrop(pMesh);
@@ -299,21 +363,39 @@ addToLibrary({
 
     tknCreateInstancePtr__deps: ['$tknGet', '$tknPut', 'tknUpdateInstancePtr'],
     tknCreateInstancePtr: (pTknGfx, pInstanceFormat, instanceCount, instances) => {
-        const pInstance = tknPut({ format: tknGet(pInstanceFormat), buffer: null, instanceCount: 0 });
-        _tknUpdateInstancePtr(pTknGfx, pInstance, instanceCount, instances);
+        const instance = { format: tknGet(pInstanceFormat), buffer: null, instanceCount: 0 };
+        instance.format.references.add(instance);
+        const pInstance = tknPut(instance);
+        _tknUpdateInstancePtr(pTknGfx, pInstance, instanceCount, 0, instanceCount, instances);
         return pInstance;
     },
 
     tknDestroyInstancePtr__deps: ['$tknGet', '$tknDrop'],
     tknDestroyInstancePtr: (pTknGfx, pInstance) => {
-        tknGet(pInstance).buffer?.destroy();
+        const instance = tknGet(pInstance);
+        instance.format.references.delete(instance);
+        instance.buffer?.destroy();
         tknDrop(pInstance);
     },
 
-    tknUpdateInstancePtr__deps: ['$tknGet', '$tknWriteBuffer', '$tknPackElements'],
-    tknUpdateInstancePtr: (pTknGfx, pInstance, instanceCount, instances) => {
+    // writeBuffer at the offset of firstInstance. A buffer that grows keeps the instances written before: they are copied
+    // from the old one, in a submit ahead of the writeBuffer.
+    tknUpdateInstancePtr__deps: ['$tknGet', '$tknFail', '$tknGrowBuffer', '$tknPackElements'],
+    tknUpdateInstancePtr: (pTknGfx, pInstance, instanceCount, firstInstance, writeCount, instances) => {
+        const tknGfx = tknGet(pTknGfx);
         const instance = tknGet(pInstance);
-        instance.buffer = tknWriteBuffer(tknGet(pTknGfx), instance.buffer, GPUBufferUsage.VERTEX, tknPackElements(instance.format, instanceCount, instances));
+        if (firstInstance + writeCount > instanceCount) tknFail(`Instances ${firstInstance} to ${firstInstance + writeCount} written past the instance count ${instanceCount}`);
+        const stride = instance.format.stride;
+        if (stride * instanceCount > (instance.buffer?.size ?? 0)) {
+            const oldBuffer = instance.buffer;
+            instance.buffer = tknGrowBuffer(tknGfx, oldBuffer, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC, stride * instanceCount);
+            if (instance.instanceCount !== 0) {
+                const encoder = tknGfx.device.createCommandEncoder();
+                encoder.copyBufferToBuffer(oldBuffer, 0, instance.buffer, 0, stride * instance.instanceCount);
+                tknGfx.device.queue.submit([encoder.finish()]);
+            }
+        }
+        if (writeCount !== 0) tknGfx.device.queue.writeBuffer(instance.buffer, stride * firstInstance, tknPackElements(instance.format, writeCount, instances));
         instance.instanceCount = instanceCount;
     },
 
@@ -328,14 +410,15 @@ addToLibrary({
             for (const entryPoint of tknGet(HEAPU32[(shaderPtrs >> 2) + shaderIndex]).entryPoints) {
                 for (const binding of entryPoint.bindings) {
                     if (binding.group !== group) continue;
-                    if (binding.unsupported) tknFail(`Binding ${binding.binding} of group ${group} is neither a uniform buffer nor a texture`);
+                    if (binding.unsupported) tknFail(`Binding ${binding.binding} of group ${group} is neither a uniform buffer, a texture nor a sampler`);
                     let entry = entries.get(binding.binding);
                     if (entry === undefined) {
                         entry = { binding: binding.binding, visibility: 0 };
                         if (binding.buffer) entry.buffer = { type: 'uniform', minBindingSize: 0 };
+                        else if (binding.sampler) entry.sampler = binding.sampler;
                         else entry.texture = binding.texture;
                         entries.set(binding.binding, entry);
-                    } else if (!entry.buffer !== !binding.buffer) {
+                    } else if (!entry.buffer !== !binding.buffer || !entry.sampler !== !binding.sampler) {
                         tknFail(`Binding ${binding.binding} of group ${group} has different types in the shaders`);
                     }
                     entry.visibility |= GPUShaderStage[entryPoint.stage.toUpperCase()];
@@ -361,7 +444,7 @@ addToLibrary({
             layout: bindGroup.layout.layout,
             entries: bindGroup.entries.map(({ binding, resource }) => ({
                 binding,
-                resource: resource.buffer ? { buffer: resource.buffer } : resource.view,
+                resource: resource.buffer ? { buffer: resource.buffer } : (resource.sampler ?? resource.view),
             })),
         });
     },
@@ -373,7 +456,9 @@ addToLibrary({
             for (const entry of bindGroup.entries) {
                 if (entry.resource !== resource) continue;
                 const layoutEntry = bindGroup.layout.entries.get(entry.binding);
-                entry.resource = layoutEntry.buffer ? tknGfx.emptyUniformBuffer : tknGfx.emptyAttachments[layoutEntry.texture.sampleType];
+                if (layoutEntry.buffer) entry.resource = tknGfx.emptyUniformBuffer;
+                else if (layoutEntry.sampler) entry.resource = tknGfx.emptySampler;
+                else entry.resource = tknGfx.emptyAttachments[layoutEntry.texture.sampleType];
                 entry.resource.bindGroups.add(bindGroup);
             }
             tknRebuildBindGroup(tknGfx, bindGroup);
@@ -400,10 +485,10 @@ addToLibrary({
     },
 
     // ───────────── Pipeline ─────────────
-    tknCreatePipelinePtr__deps: ['$tknGet', '$tknPut', '$tknFail', '$tknCullModes', '$tknCompareFunctions', '$UTF8ToString', '$HEAPU32'],
+    tknCreatePipelinePtr__deps: ['$tknGet', '$tknPut', '$tknFail', '$tknCullModes', '$tknCompareFunctions', '$tknBlendOperations', '$tknBlendFactors', '$UTF8ToString', '$HEAPU8', '$HEAPU32'],
     // Slot 0 is the mesh's vertex buffer, slot 1 the instance buffer. The fields of the formats are at @location 0, 1, ...
     tknCreatePipelinePtr: (pTknGfx, pShader, vertexEntryPoint, fragmentEntryPoint, pVertexFormat, pInstanceFormat,
-        bindGroupLayoutCount, bindGroupLayoutPtrs, colorAttachmentCount, colorAttachmentPtrs, cullMode, pDepthAttachment, depthWriteEnabled, depthCompareFunction) => {
+        bindGroupLayoutCount, bindGroupLayoutPtrs, colorAttachmentCount, colorAttachmentPtrs, blendEnableds, blends, cullMode, pDepthAttachment, depthWriteEnabled, depthCompareFunction) => {
         const device = tknGet(pTknGfx).device;
         const shader = tknGet(pShader);
         const module = shader.module;
@@ -426,8 +511,16 @@ addToLibrary({
             bindGroupLayouts.push(tknGet(HEAPU32[(bindGroupLayoutPtrs >> 2) + layoutIndex]).layout);
         }
         const targets = [];
+        const blendComponent = (first) => ({
+            operation: tknBlendOperations[HEAPU32[(blends >> 2) + first]],
+            srcFactor: tknBlendFactors[HEAPU32[(blends >> 2) + first + 1]],
+            dstFactor: tknBlendFactors[HEAPU32[(blends >> 2) + first + 2]],
+        });
         for (let attachmentIndex = 0; attachmentIndex < colorAttachmentCount; attachmentIndex++) {
-            targets.push({ format: tknGet(HEAPU32[(colorAttachmentPtrs >> 2) + attachmentIndex]).format });
+            const target = { format: tknGet(HEAPU32[(colorAttachmentPtrs >> 2) + attachmentIndex]).format };
+            // A C bool is one byte
+            if (HEAPU8[blendEnableds + attachmentIndex] !== 0) target.blend = { color: blendComponent(6 * attachmentIndex), alpha: blendComponent(6 * attachmentIndex + 3) };
+            targets.push(target);
         }
         const descriptor = {
             layout: device.createPipelineLayout({ bindGroupLayouts }),

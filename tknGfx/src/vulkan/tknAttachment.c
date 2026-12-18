@@ -158,14 +158,95 @@ void *tknCreateAttachmentPtr(void *pTknGfx, uint32_t textureFormat)
 }
 
 // The bind groups that sample it sample the empty attachment from then on
-void tknDestroyAttachmentPtr(void *pTknGfx, void *pAttachment)
+static void tknDestroyAttachment(TknGfx *pGfx, TknAttachment *pTknAttachment)
 {
-    TknGfx *pGfx = (TknGfx *)pTknGfx;
-    TknAttachment *pTknAttachment = (TknAttachment *)pAttachment;
-    tknWaitForFrame(pGfx);
-    tknRemoveFromHashSet(&pGfx->attachmentPtrHashSet, pTknAttachment);
     tknUnbindResource(pGfx, &pTknAttachment->bindGroupPtrHashSet, pTknAttachment, &pGfx->emptyAttachment);
     tknDestroyHashSet(pTknAttachment->bindGroupPtrHashSet);
     tknDestroyAttachmentImage(pGfx, pTknAttachment);
     tknFree(pTknAttachment);
+}
+
+void tknDestroyAttachmentPtr(void *pTknGfx, void *pAttachment)
+{
+    TknGfx *pGfx = (TknGfx *)pTknGfx;
+    tknWaitForFrame(pGfx);
+    tknRemoveFromHashSet(&pGfx->attachmentPtrHashSet, pAttachment);
+    tknDestroyAttachment(pGfx, (TknAttachment *)pAttachment);
+}
+
+// textureFormat is a VkFormat, of color
+void *tknCreateTexturePtr(void *pTknGfx, uint32_t textureFormat, uint32_t width, uint32_t height)
+{
+    TknAttachment *pTknAttachment = tknCalloc(1, sizeof(TknAttachment));
+    pTknAttachment->vkFormat = (VkFormat)textureFormat;
+    pTknAttachment->vkImageAspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
+    pTknAttachment->bindGroupPtrHashSet = tknCreateHashSet();
+    tknCreateAttachmentImage((TknGfx *)pTknGfx, pTknAttachment, (VkExtent2D){width, height});
+    return pTknAttachment;
+}
+
+void tknDestroyTexturePtr(void *pTknGfx, void *pTexture)
+{
+    TknGfx *pGfx = (TknGfx *)pTknGfx;
+    tknWaitForFrame(pGfx);
+    tknDestroyAttachment(pGfx, (TknAttachment *)pTexture);
+}
+
+// The bytes of a texel of the color formats of tknGfx
+static uint32_t tknGetTexelSize(VkFormat vkFormat)
+{
+    switch (vkFormat)
+    {
+    case VK_FORMAT_R8_UNORM:
+        return 1;
+    case VK_FORMAT_R8G8B8A8_UNORM:
+        return 4;
+    case VK_FORMAT_R16G16B16A16_SFLOAT:
+        return 8;
+    default:
+        tknAssert(false, "No texel size for format %d", vkFormat);
+        return 0;
+    }
+}
+
+// As writeBuffer (tknWriteBuffer): a submitted frame may still sample the texture, so it is waited for first, and the
+// texels are seen by the work submitted after this call
+void tknUpdateTexturePtr(void *pTknGfx, void *pTexture, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void *data, uint32_t size)
+{
+    TknGfx *pGfx = (TknGfx *)pTknGfx;
+    TknAttachment *pTknAttachment = (TknAttachment *)pTexture;
+    uint32_t expectedSize = tknGetTexelSize(pTknAttachment->vkFormat) * width * height;
+    tknAssert(size == expectedSize, "Texture update of %u bytes, %u x %u texels are %u", size, width, height, expectedSize);
+    if (0 == size)
+    {
+        return;
+    }
+    tknWaitForFrame(pGfx);
+    VkBuffer stagingVkBuffer;
+    VkDeviceMemory stagingVkDeviceMemory;
+    tknCreateBuffer(pGfx, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &stagingVkBuffer, &stagingVkDeviceMemory);
+    void *pMappedData;
+    tknAssertVkResult(vkMapMemory(pGfx->vkDevice, stagingVkDeviceMemory, 0, size, 0, &pMappedData));
+    memcpy(pMappedData, data, size);
+    vkUnmapMemory(pGfx->vkDevice, stagingVkDeviceMemory);
+    VkCommandBuffer vkCommandBuffer = tknBeginSingleTimeCommands(pGfx);
+    tknTransitionAttachment(vkCommandBuffer, pTknAttachment, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkBufferImageCopy vkBufferImageCopy = {
+        .bufferOffset = 0,
+        .bufferRowLength = 0, // Rows without padding
+        .bufferImageHeight = 0,
+        .imageSubresource = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .mipLevel = 0,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        },
+        .imageOffset = {(int32_t)x, (int32_t)y, 0},
+        .imageExtent = {width, height, 1},
+    };
+    vkCmdCopyBufferToImage(vkCommandBuffer, stagingVkBuffer, pTknAttachment->vkImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &vkBufferImageCopy);
+    tknTransitionAttachment(vkCommandBuffer, pTknAttachment, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    tknEndSingleTimeCommands(pGfx, vkCommandBuffer);
+    vkDestroyBuffer(pGfx->vkDevice, stagingVkBuffer, NULL);
+    vkFreeMemory(pGfx->vkDevice, stagingVkDeviceMemory, NULL);
 }

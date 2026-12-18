@@ -1,6 +1,6 @@
 #include "tknGfxInternal.h"
 
-static void tknCreateBuffer(TknGfx *pGfx, VkDeviceSize size, VkBufferUsageFlags vkBufferUsageFlags, VkMemoryPropertyFlags vkMemoryPropertyFlags, VkBuffer *pVkBuffer, VkDeviceMemory *pVkDeviceMemory)
+void tknCreateBuffer(TknGfx *pGfx, VkDeviceSize size, VkBufferUsageFlags vkBufferUsageFlags, VkMemoryPropertyFlags vkMemoryPropertyFlags, VkBuffer *pVkBuffer, VkDeviceMemory *pVkDeviceMemory)
 {
     VkBufferCreateInfo vkBufferCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -20,11 +20,36 @@ static void tknCreateBuffer(TknGfx *pGfx, VkDeviceSize size, VkBufferUsageFlags 
     tknAssertVkResult(vkBindBufferMemory(pGfx->vkDevice, *pVkBuffer, *pVkDeviceMemory, 0));
 }
 
-// WebGPU's writeBuffer: the data is seen by the work submitted after this call, the frame being recorded included.
-// A submitted frame may still read the buffer, so it is waited for first; while a frame is recorded nothing is in flight
-// and the wait returns at once. Past its capacity the buffer is replaced by one at least twice as large: draws recorded
-// before keep the old one, which is destroyed once no submitted frame can use it (tknDestroyRetiredBuffers).
-void tknWriteBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBufferUsageFlags, bool hostVisible, const void *data, VkDeviceSize size)
+// Replaces the buffer by an empty one of at least size bytes and twice its capacity: draws recorded before keep the old
+// one, which stays mapped until it is destroyed once no submitted frame can use it (tknDestroyRetiredBuffers).
+void tknGrowBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBufferUsageFlags, bool hostVisible, VkDeviceSize size)
+{
+    if (VK_NULL_HANDLE != pTknBuffer->vkBuffer)
+    {
+        TknRetiredBuffer *pTknRetiredBuffer = tknMalloc(sizeof(TknRetiredBuffer));
+        *pTknRetiredBuffer = (TknRetiredBuffer){
+            .vkBuffer = pTknBuffer->vkBuffer,
+            .vkDeviceMemory = pTknBuffer->vkDeviceMemory,
+            .pNextRetiredBuffer = pGfx->pFirstRetiredBuffer,
+        };
+        pGfx->pFirstRetiredBuffer = pTknRetiredBuffer;
+    }
+    pTknBuffer->capacity = size > pTknBuffer->capacity * 2 ? size : pTknBuffer->capacity * 2;
+    if (hostVisible)
+    {
+        tknCreateBuffer(pGfx, pTknBuffer->capacity, vkBufferUsageFlags, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &pTknBuffer->vkBuffer, &pTknBuffer->vkDeviceMemory);
+        tknAssertVkResult(vkMapMemory(pGfx->vkDevice, pTknBuffer->vkDeviceMemory, 0, pTknBuffer->capacity, 0, &pTknBuffer->pMappedData));
+    }
+    else
+    {
+        tknCreateBuffer(pGfx, pTknBuffer->capacity, VK_BUFFER_USAGE_TRANSFER_DST_BIT | vkBufferUsageFlags, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &pTknBuffer->vkBuffer, &pTknBuffer->vkDeviceMemory);
+    }
+}
+
+// WebGPU's writeBuffer into a device-local buffer, which grows to fit: the data is seen by the work submitted after
+// this call, the frame being recorded included. A submitted frame may still read the buffer, so it is waited for
+// first; while a frame is recorded nothing is in flight and the wait returns at once.
+void tknWriteBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBufferUsageFlags, const void *data, VkDeviceSize size)
 {
     if (0 == size)
     {
@@ -32,33 +57,9 @@ void tknWriteBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBu
     }
     if (size > pTknBuffer->capacity)
     {
-        if (VK_NULL_HANDLE != pTknBuffer->vkBuffer)
-        {
-            TknRetiredBuffer *pTknRetiredBuffer = tknMalloc(sizeof(TknRetiredBuffer));
-            *pTknRetiredBuffer = (TknRetiredBuffer){
-                .vkBuffer = pTknBuffer->vkBuffer,
-                .vkDeviceMemory = pTknBuffer->vkDeviceMemory,
-                .pNextRetiredBuffer = pGfx->pFirstRetiredBuffer,
-            };
-            pGfx->pFirstRetiredBuffer = pTknRetiredBuffer;
-        }
-        pTknBuffer->capacity = size > pTknBuffer->capacity * 2 ? size : pTknBuffer->capacity * 2;
-        if (hostVisible)
-        {
-            tknCreateBuffer(pGfx, pTknBuffer->capacity, vkBufferUsageFlags, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &pTknBuffer->vkBuffer, &pTknBuffer->vkDeviceMemory);
-            tknAssertVkResult(vkMapMemory(pGfx->vkDevice, pTknBuffer->vkDeviceMemory, 0, pTknBuffer->capacity, 0, &pTknBuffer->pMappedData));
-        }
-        else
-        {
-            tknCreateBuffer(pGfx, pTknBuffer->capacity, VK_BUFFER_USAGE_TRANSFER_DST_BIT | vkBufferUsageFlags, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &pTknBuffer->vkBuffer, &pTknBuffer->vkDeviceMemory);
-        }
+        tknGrowBuffer(pGfx, pTknBuffer, vkBufferUsageFlags, false, size);
     }
     tknWaitForFrame(pGfx);
-    if (hostVisible)
-    {
-        memcpy(pTknBuffer->pMappedData, data, (size_t)size);
-        return;
-    }
     VkBuffer stagingVkBuffer;
     VkDeviceMemory stagingVkDeviceMemory;
     tknCreateBuffer(pGfx, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &stagingVkBuffer, &stagingVkDeviceMemory);

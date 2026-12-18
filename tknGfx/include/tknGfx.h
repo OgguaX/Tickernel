@@ -13,6 +13,16 @@ void *tknGetSwapchainAttachmentPtr(void *pTknGfx);
 void *tknCreateAttachmentPtr(void *pTknGfx, uint32_t textureFormat);
 void tknDestroyAttachmentPtr(void *pTknGfx, void *pAttachment);
 
+// A texture of width x height texels, sampled as an attachment is but of its own size, zeroed until written
+void *tknCreateTexturePtr(void *pTknGfx, uint32_t textureFormat, uint32_t width, uint32_t height);
+void tknDestroyTexturePtr(void *pTknGfx, void *pTexture);
+// WebGPU's writeTexture: the size bytes of data are the texels of the width x height rectangle at x, y, row by row
+void tknUpdateTexturePtr(void *pTknGfx, void *pTexture, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void *data, uint32_t size);
+
+// magFilter and minFilter are TKN_FILTER_*, addressModeU and addressModeV TKN_ADDRESS_MODE_*; textures have no mipmaps
+void *tknCreateSamplerPtr(void *pTknGfx, uint32_t magFilter, uint32_t minFilter, uint32_t addressModeU, uint32_t addressModeV);
+void tknDestroySamplerPtr(void *pTknGfx, void *pSampler);
+
 // A format, as Tickernel main's: the layout of an element of a buffer, fieldCount fields one after another without
 // padding, field i being counts[i] values of types[i] (TKN_TYPE_*). The format decides the layout and the shader declares
 // it: the fields are ordered to start each at its WGSL alignment, as a vec3f followed by an f32. A format outlives the
@@ -47,14 +57,17 @@ void tknUpdateMeshPtr(void *pTknGfx, void *pMesh, uint32_t vertexCount, const do
 
 void *tknCreateInstancePtr(void *pTknGfx, void *pInstanceFormat, uint32_t instanceCount, const double *instances);
 void tknDestroyInstancePtr(void *pTknGfx, void *pInstance);
-void tknUpdateInstancePtr(void *pTknGfx, void *pInstance, uint32_t instanceCount, const double *instances);
+// Draws instanceCount instances from then on, and writes writeCount of them from firstInstance, as writeBuffer at an
+// offset; the others keep what was written to them before, and those never written are undefined
+void tknUpdateInstancePtr(void *pTknGfx, void *pInstance, uint32_t instanceCount, uint32_t firstInstance, uint32_t writeCount, const double *instances);
 
 // The fields of pVertexFormat, read per vertex from the mesh, then those of pInstanceFormat, read per instance, are the
 // inputs at @location 0, 1, ...; a field of count values of a type is read as the vertex format of count of them. A NULL
 // format has no fields. Every @location input of the vertex entry point must be one of them.
-// Target formats are taken from the attachments. pDepthAttachment NULL disables depth testing; the depth parameters are
-// then ignored.
-void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntryPoint, const char *fragmentEntryPoint, void *pVertexFormat, void *pInstanceFormat, uint32_t bindGroupLayoutCount, void *const *bindGroupLayoutPtrs, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, uint32_t cullMode, void *pDepthAttachment, bool depthWriteEnabled, uint32_t depthCompareFunction);
+// Target formats are taken from the attachments. Color attachment i blends if blendEnableds[i], as WebGPU's GPUBlendState
+// blends[6 * i] to blends[6 * i + 5]: the color's operation (TKN_BLEND_OPERATION_*), source and destination factors
+// (TKN_BLEND_FACTOR_*), then the alpha's. pDepthAttachment NULL disables depth testing; the depth parameters are then ignored.
+void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntryPoint, const char *fragmentEntryPoint, void *pVertexFormat, void *pInstanceFormat, uint32_t bindGroupLayoutCount, void *const *bindGroupLayoutPtrs, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, const bool *blendEnableds, const uint32_t *blends, uint32_t cullMode, void *pDepthAttachment, bool depthWriteEnabled, uint32_t depthCompareFunction);
 void tknDestroyPipelinePtr(void *pTknGfx, void *pPipeline);
 
 // Color attachment i is described by element i of every array; clearColors holds r, g, b, a per attachment.

@@ -1,6 +1,7 @@
 -- Entry script, driven by lua/src/tknLua.c: start / update / stop.
 -- Deferred rendering of the voxel model mushroom.tvox, the camera circling it: the geometry pass (voxel.wgsl) writes the
--- G-buffer (albedo, normal), the lighting pass (lighting.wgsl) reads it pixel by pixel and shades the swapchain.
+-- G-buffer (albedo, normal), the lighting pass (lighting.wgsl) reads it pixel by pixel and shades the swapchain, then
+-- blends a textured overlay (overlay.wgsl) over it as Tickernel main's UI blends.
 require("tknConstants")
 local voxelConfig = require("voxelConfig")
 
@@ -67,6 +68,25 @@ local function readTvoxInstances(path)
     return instances
 end
 
+-- The overlay's textures, size x size: a color gradient of alpha 0.75, and a mask of a disc
+local function createOverlayTextures(pTknGfx, size)
+    local colors = {}
+    local mask = {}
+    for y = 0, size - 1 do
+        for x = 0, size - 1 do
+            colors[#colors + 1] = string.pack("BBBB", x * 255 // (size - 1), y * 255 // (size - 1), 255 - x * 255 // (size - 1), 192)
+            local dx = x - (size - 1) / 2
+            local dy = y - (size - 1) / 2
+            mask[#mask + 1] = string.char(dx * dx + dy * dy < (size / 2 - 2) ^ 2 and 255 or 0)
+        end
+    end
+    local pColorTexture = tkn.tknCreateTexturePtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_RGBA8_UNORM, size, size)
+    tkn.tknUpdateTexturePtr(pTknGfx, pColorTexture, 0, 0, size, size, table.concat(colors))
+    local pMaskTexture = tkn.tknCreateTexturePtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_R8_UNORM, size, size)
+    tkn.tknUpdateTexturePtr(pTknGfx, pMaskTexture, 0, 0, size, size, table.concat(mask))
+    return pColorTexture, pMaskTexture
+end
+
 local function cross(a, b)
     return {a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1]}
 end
@@ -118,6 +138,9 @@ function main.start(pTknGfx, assetsPath)
 
     main.pVoxelShader = tkn.tknCreateShaderPtr(pTknGfx, readShader(assetsPath, "voxel"))
     main.pLightingShader = tkn.tknCreateShaderPtr(pTknGfx, readShader(assetsPath, "lighting"))
+    main.pOverlayShader = tkn.tknCreateShaderPtr(pTknGfx, readShader(assetsPath, "overlay"))
+    main.pOverlayColorTexture, main.pOverlayMaskTexture = createOverlayTextures(pTknGfx, 64)
+    main.pOverlaySampler = tkn.tknCreateSamplerPtr(pTknGfx, tkn.TKN_FILTER_LINEAR, tkn.TKN_FILTER_LINEAR, tkn.TKN_ADDRESS_MODE_CLAMP_TO_EDGE, tkn.TKN_ADDRESS_MODE_CLAMP_TO_EDGE)
 
     -- Bind group layouts are reflected from the shaders. The global one is made from every shader, as every pipeline shares it.
     main.pEmptyBindGroupLayout = tkn.tknCreateBindGroupLayoutPtr(pTknGfx, {}, 0)
@@ -137,6 +160,18 @@ function main.start(pTknGfx, assetsPath)
         pResource = main.pNormalAttachment,
     }})
 
+    main.pOverlayBindGroupLayout = tkn.tknCreateBindGroupLayoutPtr(pTknGfx, {main.pOverlayShader}, PIPELINE_GROUP)
+    main.pOverlayBindGroup = tkn.tknCreateBindGroupPtr(pTknGfx, main.pOverlayBindGroupLayout, {{
+        binding = 0,
+        pResource = main.pOverlayColorTexture,
+    }, {
+        binding = 1,
+        pResource = main.pOverlayMaskTexture,
+    }, {
+        binding = 2,
+        pResource = main.pOverlaySampler,
+    }})
+
     main.pVoxelPipeline = tkn.tknCreatePipelinePtr(pTknGfx, {
         pShader = main.pVoxelShader,
         vertexEntryPoint = "vsVoxel",
@@ -144,7 +179,7 @@ function main.start(pTknGfx, assetsPath)
         pVertexFormat = main.pQuadVertexFormat,
         pInstanceFormat = main.pVoxelInstanceFormat,
         bindGroupLayoutPtrs = {main.pGlobalBindGroupLayout, main.pEmptyBindGroupLayout, main.pEmptyBindGroupLayout},
-        colorAttachmentPtrs = {main.pAlbedoAttachment, main.pNormalAttachment},
+        colorTargets = {{pAttachment = main.pAlbedoAttachment}, {pAttachment = main.pNormalAttachment}},
         cullMode = tkn.TKN_CULL_MODE_NONE,
         pDepthAttachment = main.pDepthAttachment,
         depthWriteEnabled = true,
@@ -155,7 +190,22 @@ function main.start(pTknGfx, assetsPath)
         vertexEntryPoint = "vsLighting",
         fragmentEntryPoint = "fsLighting",
         bindGroupLayoutPtrs = {main.pGlobalBindGroupLayout, main.pLightingPassBindGroupLayout, main.pEmptyBindGroupLayout},
-        colorAttachmentPtrs = {main.pSwapchainAttachment},
+        colorTargets = {{pAttachment = main.pSwapchainAttachment}},
+        cullMode = tkn.TKN_CULL_MODE_NONE,
+    })
+    main.pOverlayPipeline = tkn.tknCreatePipelinePtr(pTknGfx, {
+        pShader = main.pOverlayShader,
+        vertexEntryPoint = "vsOverlay",
+        fragmentEntryPoint = "fsOverlay",
+        bindGroupLayoutPtrs = {main.pGlobalBindGroupLayout, main.pLightingPassBindGroupLayout, main.pOverlayBindGroupLayout},
+        -- Tickernel main's UI blending: color over the frame by its alpha, the frame's alpha replaced
+        colorTargets = {{
+            pAttachment = main.pSwapchainAttachment,
+            blend = {
+                color = {operation = tkn.TKN_BLEND_OPERATION_ADD, srcFactor = tkn.TKN_BLEND_FACTOR_SRC_ALPHA, dstFactor = tkn.TKN_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA},
+                alpha = {operation = tkn.TKN_BLEND_OPERATION_ADD, srcFactor = tkn.TKN_BLEND_FACTOR_ONE, dstFactor = tkn.TKN_BLEND_FACTOR_ZERO},
+            },
+        }},
         cullMode = tkn.TKN_CULL_MODE_NONE,
     })
 end
@@ -205,12 +255,18 @@ function main.update(pTknGfx, time, width, height)
     tkn.tknSetBindGroupPtr(pTknGfx, PIPELINE_GROUP, main.pEmptyBindGroup)
     tkn.tknSetPipelinePtr(pTknGfx, main.pLightingPipeline)
     tkn.tknDrawPtr(pTknGfx, 3) -- Fullscreen triangle
+    tkn.tknSetBindGroupPtr(pTknGfx, PIPELINE_GROUP, main.pOverlayBindGroup)
+    tkn.tknSetPipelinePtr(pTknGfx, main.pOverlayPipeline)
+    tkn.tknDrawPtr(pTknGfx, 6)
     tkn.tknEndRenderPassPtr(pTknGfx)
 end
 
 function main.stop(pTknGfx)
+    tkn.tknDestroyPipelinePtr(pTknGfx, main.pOverlayPipeline)
     tkn.tknDestroyPipelinePtr(pTknGfx, main.pLightingPipeline)
     tkn.tknDestroyPipelinePtr(pTknGfx, main.pVoxelPipeline)
+    tkn.tknDestroyBindGroupPtr(pTknGfx, main.pOverlayBindGroup)
+    tkn.tknDestroyBindGroupLayoutPtr(pTknGfx, main.pOverlayBindGroupLayout)
     tkn.tknDestroyBindGroupPtr(pTknGfx, main.pLightingPassBindGroup)
     tkn.tknDestroyBindGroupLayoutPtr(pTknGfx, main.pLightingPassBindGroupLayout)
     tkn.tknDestroyBindGroupPtr(pTknGfx, main.pGlobalBindGroup)
@@ -218,6 +274,10 @@ function main.stop(pTknGfx)
     tkn.tknDestroyUniformBufferPtr(pTknGfx, main.pGlobalUniformBuffer)
     tkn.tknDestroyBindGroupPtr(pTknGfx, main.pEmptyBindGroup)
     tkn.tknDestroyBindGroupLayoutPtr(pTknGfx, main.pEmptyBindGroupLayout)
+    tkn.tknDestroySamplerPtr(pTknGfx, main.pOverlaySampler)
+    tkn.tknDestroyTexturePtr(pTknGfx, main.pOverlayMaskTexture)
+    tkn.tknDestroyTexturePtr(pTknGfx, main.pOverlayColorTexture)
+    tkn.tknDestroyShaderPtr(pTknGfx, main.pOverlayShader)
     tkn.tknDestroyShaderPtr(pTknGfx, main.pLightingShader)
     tkn.tknDestroyShaderPtr(pTknGfx, main.pVoxelShader)
     tkn.tknDestroyInstancePtr(pTknGfx, main.pVoxelInstance)

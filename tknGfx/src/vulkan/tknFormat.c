@@ -17,21 +17,24 @@ void *tknCreateFormatPtr(void *pTknGfx, uint32_t fieldCount, const uint32_t *typ
         pTknFormat->valueCount += counts[fieldIndex];
     }
     pTknFormat->stride = (uint32_t)sizeof(uint32_t) * pTknFormat->valueCount;
+    pTknFormat->referencePtrHashSet = tknCreateHashSet();
     return pTknFormat;
 }
 
 void tknDestroyFormatPtr(void *pTknGfx, void *pFormat)
 {
     TknFormat *pTknFormat = (TknFormat *)pFormat;
+    tknAssert(0 == pTknFormat->referencePtrHashSet.count, "Format destroyed with %u meshes, instances or uniform buffers made with it", pTknFormat->referencePtrHashSet.count);
+    tknDestroyHashSet(pTknFormat->referencePtrHashSet);
     tknFree(pTknFormat->types);
     tknFree(pTknFormat->counts);
     tknFree(pTknFormat);
 }
 
 // The bytes of elementCount elements of the format, from their values; freed with tknFree
-void *tknPackElements(TknFormat *pTknFormat, uint32_t elementCount, const double *values)
+void tknPackElements(TknFormat *pTknFormat, uint32_t elementCount, const double *values, void *pData)
 {
-    uint32_t *data = tknMalloc((size_t)pTknFormat->stride * elementCount);
+    uint32_t *data = pData;
     uint32_t valueIndex = 0;
     for (uint32_t elementIndex = 0; elementIndex < elementCount; elementIndex++)
     {
@@ -53,5 +56,4 @@ void *tknPackElements(TknFormat *pTknFormat, uint32_t elementCount, const double
             }
         }
     }
-    return data;
 }

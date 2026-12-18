@@ -56,6 +56,53 @@ static uint32_t checkListLength(lua_State *pLuaState, int listIndex)
     return count;
 }
 
+// ───────────── Texture and sampler ─────────────
+// tkn.tknCreateTexturePtr(pTknGfx, textureFormat, width, height)
+static int luaCreateTexturePtr(lua_State *pLuaState)
+{
+    uint32_t textureFormat = (uint32_t)luaL_checkinteger(pLuaState, 2);
+    uint32_t width = (uint32_t)luaL_checkinteger(pLuaState, 3);
+    uint32_t height = (uint32_t)luaL_checkinteger(pLuaState, 4);
+    lua_pushlightuserdata(pLuaState, tknCreateTexturePtr(lua_touserdata(pLuaState, 1), textureFormat, width, height));
+    return 1;
+}
+
+static int luaDestroyTexturePtr(lua_State *pLuaState)
+{
+    tknDestroyTexturePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
+    return 0;
+}
+
+// tkn.tknUpdateTexturePtr(pTknGfx, pTexture, x, y, width, height, data): data is the texels, a binary string row by row
+static int luaUpdateTexturePtr(lua_State *pLuaState)
+{
+    uint32_t x = (uint32_t)luaL_checkinteger(pLuaState, 3);
+    uint32_t y = (uint32_t)luaL_checkinteger(pLuaState, 4);
+    uint32_t width = (uint32_t)luaL_checkinteger(pLuaState, 5);
+    uint32_t height = (uint32_t)luaL_checkinteger(pLuaState, 6);
+    size_t size;
+    const char *data = luaL_checklstring(pLuaState, 7, &size);
+    tknUpdateTexturePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), x, y, width, height, data, (uint32_t)size);
+    return 0;
+}
+
+// tkn.tknCreateSamplerPtr(pTknGfx, magFilter, minFilter, addressModeU, addressModeV)
+static int luaCreateSamplerPtr(lua_State *pLuaState)
+{
+    uint32_t magFilter = (uint32_t)luaL_checkinteger(pLuaState, 2);
+    uint32_t minFilter = (uint32_t)luaL_checkinteger(pLuaState, 3);
+    uint32_t addressModeU = (uint32_t)luaL_checkinteger(pLuaState, 4);
+    uint32_t addressModeV = (uint32_t)luaL_checkinteger(pLuaState, 5);
+    lua_pushlightuserdata(pLuaState, tknCreateSamplerPtr(lua_touserdata(pLuaState, 1), magFilter, minFilter, addressModeU, addressModeV));
+    return 1;
+}
+
+static int luaDestroySamplerPtr(lua_State *pLuaState)
+{
+    tknDestroySamplerPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
+    return 0;
+}
+
 // ───────────── Formats ─────────────
 // A format is made from a list of fields {name, type, count} (tknCreateFormatPtr of tknGfx.h). The data of buffers of a
 // format is a table of its fields by name: each a list of the values of every element one after another, or a number
@@ -186,11 +233,10 @@ static int luaDestroyFormatPtr(lua_State *pLuaState)
     return 0;
 }
 
-// The buffer made with the format at formatIndex gets its fields
-static void pushBufferWithFormat(lua_State *pLuaState, void *pBuffer, int formatIndex)
+// pBuffer, made with the format whose fields are at fieldsIndex, gets them and is pushed
+static void pushBufferWithFields(lua_State *pLuaState, void *pBuffer, int fieldsIndex)
 {
-    setFields(pLuaState, pBuffer, pushFields(pLuaState, lua_touserdata(pLuaState, formatIndex)));
-    lua_pop(pLuaState, 1);
+    setFields(pLuaState, pBuffer, fieldsIndex);
     lua_pushlightuserdata(pLuaState, pBuffer);
 }
 
@@ -226,7 +272,8 @@ static int luaDestroyAttachmentPtr(lua_State *pLuaState)
 // tkn.tknCreateUniformBufferPtr(pTknGfx, pFormat)
 static int luaCreateUniformBufferPtr(lua_State *pLuaState)
 {
-    pushBufferWithFormat(pLuaState, tknCreateUniformBufferPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2)), 2);
+    int fieldsIndex = pushFields(pLuaState, lua_touserdata(pLuaState, 2));
+    pushBufferWithFields(pLuaState, tknCreateUniformBufferPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2)), fieldsIndex);
     return 1;
 }
 
@@ -321,12 +368,13 @@ static int luaDestroyBindGroupPtr(lua_State *pLuaState)
 // tkn.tknCreateMeshPtr(pTknGfx, pVertexFormat, vertices, indexFormat, indices): indices is a list
 static int luaCreateMeshPtr(lua_State *pLuaState)
 {
+    int fieldsIndex = pushFields(pLuaState, lua_touserdata(pLuaState, 2));
     uint32_t vertexCount;
-    double *vertices = pushValues(pLuaState, pushFields(pLuaState, lua_touserdata(pLuaState, 2)), 3, &vertexCount);
+    double *vertices = pushValues(pLuaState, fieldsIndex, 3, &vertexCount);
     uint32_t *indices;
     uint32_t indexCount = pushIndices(pLuaState, 5, &indices);
     void *pMesh = tknCreateMeshPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), vertexCount, vertices, (uint32_t)luaL_checkinteger(pLuaState, 4), indexCount, indices);
-    pushBufferWithFormat(pLuaState, pMesh, 2);
+    pushBufferWithFields(pLuaState, pMesh, fieldsIndex);
     return 1;
 }
 
@@ -351,9 +399,10 @@ static int luaUpdateMeshPtr(lua_State *pLuaState)
 // tkn.tknCreateInstancePtr(pTknGfx, pInstanceFormat, instances)
 static int luaCreateInstancePtr(lua_State *pLuaState)
 {
+    int fieldsIndex = pushFields(pLuaState, lua_touserdata(pLuaState, 2));
     uint32_t instanceCount;
-    double *instances = pushValues(pLuaState, pushFields(pLuaState, lua_touserdata(pLuaState, 2)), 3, &instanceCount);
-    pushBufferWithFormat(pLuaState, tknCreateInstancePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), instanceCount, instances), 2);
+    double *instances = pushValues(pLuaState, fieldsIndex, 3, &instanceCount);
+    pushBufferWithFields(pLuaState, tknCreateInstancePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), instanceCount, instances), fieldsIndex);
     return 1;
 }
 
@@ -364,26 +413,70 @@ static int luaDestroyInstancePtr(lua_State *pLuaState)
     return 0;
 }
 
-// tkn.tknUpdateInstancePtr(pTknGfx, pInstance, instances)
+// tkn.tknUpdateInstancePtr(pTknGfx, pInstance, instanceCount, firstInstance, instances): firstInstance counts from 0,
+// as the instance index in WGSL; the instances given are written from it
 static int luaUpdateInstancePtr(lua_State *pLuaState)
 {
-    uint32_t instanceCount;
-    double *instances = pushValues(pLuaState, pushFields(pLuaState, lua_touserdata(pLuaState, 2)), 3, &instanceCount);
-    tknUpdateInstancePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), instanceCount, instances);
+    uint32_t writeCount;
+    double *instances = pushValues(pLuaState, pushFields(pLuaState, lua_touserdata(pLuaState, 2)), 5, &writeCount);
+    tknUpdateInstancePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), (uint32_t)luaL_checkinteger(pLuaState, 3), (uint32_t)luaL_checkinteger(pLuaState, 4), writeCount, instances);
     return 0;
 }
 
 // ───────────── Pipeline ─────────────
+// The operation, source and destination factors of the blend component table[key], {operation, srcFactor, dstFactor}
+static void getFieldBlendComponent(lua_State *pLuaState, int tableIndex, const char *key, uint32_t *blendComponent)
+{
+    lua_getfield(pLuaState, tableIndex, key);
+    luaL_argcheck(pLuaState, lua_istable(pLuaState, -1), tableIndex, key);
+    int componentIndex = lua_gettop(pLuaState);
+    blendComponent[0] = (uint32_t)checkFieldInteger(pLuaState, componentIndex, "operation");
+    blendComponent[1] = (uint32_t)checkFieldInteger(pLuaState, componentIndex, "srcFactor");
+    blendComponent[2] = (uint32_t)checkFieldInteger(pLuaState, componentIndex, "dstFactor");
+    lua_pop(pLuaState, 1);
+}
+
 // tkn.tknCreatePipelinePtr(pTknGfx, {pShader, vertexEntryPoint, fragmentEntryPoint, pVertexFormat = nil, pInstanceFormat = nil,
-//     bindGroupLayoutPtrs, colorAttachmentPtrs, cullMode, pDepthAttachment = nil, depthWriteEnabled, depthCompareFunction}):
+//     bindGroupLayoutPtrs, colorTargets = {{pAttachment, blend = nil}, ...}, cullMode, pDepthAttachment = nil, depthWriteEnabled,
+//     depthCompareFunction}): a blend is {color = {operation, srcFactor, dstFactor}, alpha = {...}}, as WebGPU's GPUBlendState;
 //     the depth fields are only read with a depth attachment
 static int luaCreatePipelinePtr(lua_State *pLuaState)
 {
     luaL_checktype(pLuaState, 2, LUA_TTABLE);
+    void *pVertexFormat = getFieldPointer(pLuaState, 2, "pVertexFormat");
+    void *pInstanceFormat = getFieldPointer(pLuaState, 2, "pInstanceFormat");
+    if (NULL != pVertexFormat)
+    {
+        pushFields(pLuaState, pVertexFormat); // Only checks it is a format
+    }
+    if (NULL != pInstanceFormat)
+    {
+        pushFields(pLuaState, pInstanceFormat);
+    }
     void *bindGroupLayoutPtrs[TKN_MAX_ENTRY_COUNT];
-    void *colorAttachmentPtrs[TKN_MAX_ENTRY_COUNT];
     uint32_t bindGroupLayoutCount = getFieldPointers(pLuaState, 2, "bindGroupLayoutPtrs", bindGroupLayoutPtrs);
-    uint32_t colorAttachmentCount = getFieldPointers(pLuaState, 2, "colorAttachmentPtrs", colorAttachmentPtrs);
+    lua_getfield(pLuaState, 2, "colorTargets");
+    int colorTargetsIndex = lua_gettop(pLuaState);
+    uint32_t colorAttachmentCount = checkListLength(pLuaState, colorTargetsIndex);
+    void *colorAttachmentPtrs[TKN_MAX_ENTRY_COUNT];
+    bool blendEnableds[TKN_MAX_ENTRY_COUNT];
+    uint32_t blends[6 * TKN_MAX_ENTRY_COUNT] = {0};
+    for (uint32_t attachmentIndex = 0; attachmentIndex < colorAttachmentCount; attachmentIndex++)
+    {
+        lua_rawgeti(pLuaState, colorTargetsIndex, attachmentIndex + 1);
+        int targetIndex = lua_gettop(pLuaState);
+        colorAttachmentPtrs[attachmentIndex] = getFieldPointer(pLuaState, targetIndex, "pAttachment");
+        lua_getfield(pLuaState, targetIndex, "blend");
+        int blendIndex = lua_gettop(pLuaState);
+        blendEnableds[attachmentIndex] = !lua_isnil(pLuaState, blendIndex);
+        if (blendEnableds[attachmentIndex])
+        {
+            getFieldBlendComponent(pLuaState, blendIndex, "color", &blends[6 * attachmentIndex]);
+            getFieldBlendComponent(pLuaState, blendIndex, "alpha", &blends[6 * attachmentIndex + 3]);
+        }
+        lua_pop(pLuaState, 2); // The blend and the target
+    }
+    lua_pop(pLuaState, 1); // colorTargets
     void *pDepthAttachment = getFieldPointer(pLuaState, 2, "pDepthAttachment");
     bool depthWriteEnabled = false;
     uint32_t depthCompareFunction = 0;
@@ -398,10 +491,9 @@ static int luaCreatePipelinePtr(lua_State *pLuaState)
                                            getFieldPointer(pLuaState, 2, "pShader"),
                                            checkFieldString(pLuaState, 2, "vertexEntryPoint"),
                                            checkFieldString(pLuaState, 2, "fragmentEntryPoint"),
-                                           getFieldPointer(pLuaState, 2, "pVertexFormat"),
-                                           getFieldPointer(pLuaState, 2, "pInstanceFormat"),
+                                           pVertexFormat, pInstanceFormat,
                                            bindGroupLayoutCount, bindGroupLayoutPtrs,
-                                           colorAttachmentCount, colorAttachmentPtrs,
+                                           colorAttachmentCount, colorAttachmentPtrs, blendEnableds, blends,
                                            (uint32_t)checkFieldInteger(pLuaState, 2, "cullMode"),
                                            pDepthAttachment, depthWriteEnabled, depthCompareFunction);
     lua_pushlightuserdata(pLuaState, pPipeline);
@@ -500,6 +592,11 @@ void tknRegisterLuaBindings(lua_State *pLuaState)
         {"tknGetSwapchainAttachmentPtr", luaGetSwapchainAttachmentPtr},
         {"tknCreateAttachmentPtr", luaCreateAttachmentPtr},
         {"tknDestroyAttachmentPtr", luaDestroyAttachmentPtr},
+        {"tknCreateTexturePtr", luaCreateTexturePtr},
+        {"tknDestroyTexturePtr", luaDestroyTexturePtr},
+        {"tknUpdateTexturePtr", luaUpdateTexturePtr},
+        {"tknCreateSamplerPtr", luaCreateSamplerPtr},
+        {"tknDestroySamplerPtr", luaDestroySamplerPtr},
         {"tknCreateFormatPtr", luaCreateFormatPtr},
         {"tknDestroyFormatPtr", luaDestroyFormatPtr},
         {"tknCreateUniformBufferPtr", luaCreateUniformBufferPtr},

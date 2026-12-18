@@ -379,6 +379,7 @@ void *tknCreateGfxPtr(void *pPlatformContext)
     pGfx->emptyAttachment.vkImageAspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
     pGfx->emptyAttachment.bindGroupPtrHashSet = tknCreateHashSet();
     tknCreateAttachmentImage(pGfx, &pGfx->emptyAttachment, (VkExtent2D){1, 1});
+    pGfx->pEmptySampler = tknCreateSampler(pGfx, VK_FILTER_NEAREST, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
     return pGfx;
 }
 
@@ -388,6 +389,7 @@ void tknDestroyGfxPtr(void *pTknGfx)
     tknAssertVkResult(vkDeviceWaitIdle(pGfx->vkDevice));
     tknDestroyRetiredBuffers(pGfx);
     tknDestroyUniformBuffer(pGfx, pGfx->pEmptyUniformBuffer);
+    tknDestroySampler(pGfx, pGfx->pEmptySampler);
     tknDestroyHashSet(pGfx->emptyAttachment.bindGroupPtrHashSet);
     tknDestroyAttachmentImage(pGfx, &pGfx->emptyAttachment);
     tknDestroyHashSet(pGfx->attachmentPtrHashSet);

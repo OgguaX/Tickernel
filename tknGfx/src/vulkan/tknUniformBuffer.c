@@ -33,7 +33,9 @@ void *tknCreateUniformBufferPtr(void *pTknGfx, void *pFormat)
 {
     TknFormat *pTknFormat = (TknFormat *)pFormat;
     // The size of the WGSL struct, which WGSL rounds up to 16 bytes: tint reads it as whole vec4s (as Dawn)
-    return tknCreateUniformBuffer((TknGfx *)pTknGfx, pTknFormat, (pTknFormat->stride + 15) & ~15u);
+    TknUniformBuffer *pTknUniformBuffer = tknCreateUniformBuffer((TknGfx *)pTknGfx, pTknFormat, (pTknFormat->stride + 15) & ~15u);
+    tknAddToHashSet(&pTknFormat->referencePtrHashSet, pTknUniformBuffer);
+    return pTknUniformBuffer;
 }
 
 void tknDestroyUniformBuffer(TknGfx *pGfx, TknUniformBuffer *pTknUniformBuffer)
@@ -51,6 +53,7 @@ void tknDestroyUniformBufferPtr(void *pTknGfx, void *pUniformBuffer)
     TknUniformBuffer *pTknUniformBuffer = (TknUniformBuffer *)pUniformBuffer;
     tknWaitForFrame(pGfx);
     tknUnbindResource(pGfx, &pTknUniformBuffer->bindGroupPtrHashSet, pTknUniformBuffer, pGfx->pEmptyUniformBuffer);
+    tknRemoveFromHashSet(&pTknUniformBuffer->pTknFormat->referencePtrHashSet, pTknUniformBuffer);
     tknDestroyUniformBuffer(pGfx, pTknUniformBuffer);
 }
 
@@ -60,8 +63,6 @@ void tknUpdateUniformBufferPtr(void *pTknGfx, void *pUniformBuffer, const double
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknUniformBuffer *pTknUniformBuffer = (TknUniformBuffer *)pUniformBuffer;
-    void *data = tknPackElements(pTknUniformBuffer->pTknFormat, 1, values);
     tknWaitForFrame(pGfx);
-    memcpy(pTknUniformBuffer->pMappedData, data, pTknUniformBuffer->pTknFormat->stride);
-    tknFree(data);
+    tknPackElements(pTknUniformBuffer->pTknFormat, 1, values, pTknUniformBuffer->pMappedData);
 }

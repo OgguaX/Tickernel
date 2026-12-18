@@ -33,10 +33,10 @@ static void tknAddVertexAttributes(TknFormat *pTknFormat, uint32_t binding, VkVe
     }
 }
 
-// cullMode and depthCompareFunction are a VkCullModeFlags and a VkCompareOp. The rest is WebGPU's default state:
-// triangle list, counter-clockwise front faces, no blending, one sample. The mesh's vertex buffer is bound at binding 0,
+// cullMode and depthCompareFunction are a VkCullModeFlags and a VkCompareOp, the blend operations and factors VkBlendOps
+// and VkBlendFactors. The rest is WebGPU's default state: triangle list, counter-clockwise front faces, one sample. The mesh's vertex buffer is bound at binding 0,
 // the instance buffer at binding 1.
-void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntryPoint, const char *fragmentEntryPoint, void *pVertexFormat, void *pInstanceFormat, uint32_t bindGroupLayoutCount, void *const *bindGroupLayoutPtrs, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, uint32_t cullMode, void *pDepthAttachment, bool depthWriteEnabled, uint32_t depthCompareFunction)
+void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntryPoint, const char *fragmentEntryPoint, void *pVertexFormat, void *pInstanceFormat, uint32_t bindGroupLayoutCount, void *const *bindGroupLayoutPtrs, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, const bool *blendEnableds, const uint32_t *blends, uint32_t cullMode, void *pDepthAttachment, bool depthWriteEnabled, uint32_t depthCompareFunction)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknShader *pTknShader = (TknShader *)pShader;
@@ -168,8 +168,15 @@ void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntry
     for (uint32_t attachmentIndex = 0; attachmentIndex < colorAttachmentCount; attachmentIndex++)
     {
         colorAttachmentFormats[attachmentIndex] = ((TknAttachment *)colorAttachmentPtrs[attachmentIndex])->vkFormat;
+        const uint32_t *blend = &blends[6 * attachmentIndex];
         vkPipelineColorBlendAttachmentStates[attachmentIndex] = (VkPipelineColorBlendAttachmentState){
-            .blendEnable = VK_FALSE,
+            .blendEnable = blendEnableds[attachmentIndex],
+            .srcColorBlendFactor = (VkBlendFactor)blend[1],
+            .dstColorBlendFactor = (VkBlendFactor)blend[2],
+            .colorBlendOp = (VkBlendOp)blend[0],
+            .srcAlphaBlendFactor = (VkBlendFactor)blend[4],
+            .dstAlphaBlendFactor = (VkBlendFactor)blend[5],
+            .alphaBlendOp = (VkBlendOp)blend[3],
             .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
         };
     }

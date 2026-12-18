@@ -35,8 +35,8 @@ void *tknCreateBindGroupLayoutPtr(void *pTknGfx, uint32_t shaderCount, void *con
                     if (entryIndex == entryCount)
                     {
                         tknAssert(entryCount < TKN_MAX_BINDING_COUNT, "Group %u has more than %u bindings", group, TKN_MAX_BINDING_COUNT);
-                        tknAssert(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER == vkDescriptorType || VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE == vkDescriptorType,
-                                  "Binding %u of group %u is neither a uniform buffer nor a texture", pSpvReflectDescriptorBinding->binding, group);
+                        tknAssert(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER == vkDescriptorType || VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE == vkDescriptorType || VK_DESCRIPTOR_TYPE_SAMPLER == vkDescriptorType,
+                                  "Binding %u of group %u is neither a uniform buffer, a texture nor a sampler", pSpvReflectDescriptorBinding->binding, group);
                         bindings[entryIndex] = pSpvReflectDescriptorBinding->binding;
                         vkDescriptorTypes[entryIndex] = vkDescriptorType;
                         minBindingSizes[entryIndex] = 0;
@@ -101,7 +101,7 @@ void tknDestroyBindGroupLayoutPtr(void *pTknGfx, void *pBindGroupLayout)
     tknFree(pTknBindGroupLayout);
 }
 
-// Points every descriptor at its resource's current buffer or image view
+// Points every descriptor at its resource's current buffer, image view or sampler
 void tknWriteBindGroup(TknGfx *pGfx, TknBindGroup *pTknBindGroup)
 {
     uint32_t entryCount = pTknBindGroup->entryCount;
@@ -128,6 +128,13 @@ void tknWriteBindGroup(TknGfx *pGfx, TknBindGroup *pTknBindGroup)
             };
             vkWriteDescriptorSets[entryIndex].pBufferInfo = &vkDescriptorBufferInfos[entryIndex];
         }
+        else if (VK_DESCRIPTOR_TYPE_SAMPLER == pTknBindGroup->vkDescriptorTypes[entryIndex])
+        {
+            vkDescriptorImageInfos[entryIndex] = (VkDescriptorImageInfo){
+                .sampler = ((TknSampler *)pTknBindGroup->resourcePtrs[entryIndex])->vkSampler,
+            };
+            vkWriteDescriptorSets[entryIndex].pImageInfo = &vkDescriptorImageInfos[entryIndex];
+        }
         else
         {
             // Outside render passes attachments are always in this layout
@@ -153,6 +160,10 @@ static TknHashSet *tknGetBindGroupPtrHashSet(TknBindGroup *pTknBindGroup, uint32
     if (VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER == pTknBindGroup->vkDescriptorTypes[entryIndex])
     {
         return &((TknUniformBuffer *)pResource)->bindGroupPtrHashSet;
+    }
+    if (VK_DESCRIPTOR_TYPE_SAMPLER == pTknBindGroup->vkDescriptorTypes[entryIndex])
+    {
+        return &((TknSampler *)pResource)->bindGroupPtrHashSet;
     }
     return &((TknAttachment *)pResource)->bindGroupPtrHashSet;
 }

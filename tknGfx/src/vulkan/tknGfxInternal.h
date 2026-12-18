@@ -36,6 +36,7 @@ typedef struct TknShader
     VkShaderModule vkShaderModule;
 } TknShader;
 
+// Also a texture (tknCreateTexturePtr): an image of its own size, which the frame does not resize
 typedef struct TknAttachment
 {
     VkFormat vkFormat;
@@ -55,6 +56,7 @@ typedef struct TknFormat
     uint32_t *counts;
     uint32_t valueCount; // Of an element: the sum of the counts
     uint32_t stride; // The size of an element
+    TknHashSet referencePtrHashSet; // The meshes, instances and uniform buffers made with it, which it must outlive
 } TknFormat;
 
 typedef struct TknUniformBuffer
@@ -94,13 +96,19 @@ typedef struct TknMesh
     uint32_t indexCount;
 } TknMesh;
 
-// Host-visible: written with a copy, as it may change every frame
+// Host-visible: packed into straight, as it may change every frame
 typedef struct TknInstance
 {
     TknFormat *pTknFormat;
     TknBuffer buffer;
     uint32_t instanceCount;
 } TknInstance;
+
+typedef struct TknSampler
+{
+    VkSampler vkSampler;
+    TknHashSet bindGroupPtrHashSet; // The bind groups that use it: rebound to the empty sampler when it is destroyed
+} TknSampler;
 
 typedef struct TknBindGroupLayout
 {
@@ -160,6 +168,7 @@ typedef struct TknGfx
     // (OpTypeImage Depth 0), so one color image serves every texture binding (WebGPU: one color and one depth texture).
     TknUniformBuffer *pEmptyUniformBuffer;
     TknAttachment emptyAttachment;
+    TknSampler *pEmptySampler;
     TknRetiredBuffer *pFirstRetiredBuffer;
 
     // State of the render pass being recorded
@@ -182,13 +191,16 @@ void tknAssertVkResult(VkResult vkResult);
 uint32_t tknGetMemoryTypeIndex(TknGfx *pGfx, uint32_t memoryTypeBits, VkMemoryPropertyFlags vkMemoryPropertyFlags);
 VkCommandBuffer tknBeginSingleTimeCommands(TknGfx *pGfx);
 void tknEndSingleTimeCommands(TknGfx *pGfx, VkCommandBuffer vkCommandBuffer);
-void tknWriteBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBufferUsageFlags, bool hostVisible, const void *data, VkDeviceSize size);
+void tknCreateBuffer(TknGfx *pGfx, VkDeviceSize size, VkBufferUsageFlags vkBufferUsageFlags, VkMemoryPropertyFlags vkMemoryPropertyFlags, VkBuffer *pVkBuffer, VkDeviceMemory *pVkDeviceMemory);
+void tknGrowBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBufferUsageFlags, bool hostVisible, VkDeviceSize size);
+void tknWriteBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBufferUsageFlags, const void *data, VkDeviceSize size);
 void tknDestroyBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer);
 void tknDestroyRetiredBuffers(TknGfx *pGfx);
 // WebGPU frees a destroyed object once the GPU is done with it: this waits for the submitted frame
 void tknWaitForFrame(TknGfx *pGfx);
 
-void *tknPackElements(TknFormat *pTknFormat, uint32_t elementCount, const double *values);
+// Writes the elementCount elements at pData, stride bytes each
+void tknPackElements(TknFormat *pTknFormat, uint32_t elementCount, const double *values, void *pData);
 
 void tknTransitionAttachment(VkCommandBuffer vkCommandBuffer, TknAttachment *pTknAttachment, VkImageLayout newLayout);
 void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExtent2D vkExtent);
@@ -198,3 +210,5 @@ void tknWriteBindGroup(TknGfx *pGfx, TknBindGroup *pTknBindGroup);
 void tknUnbindResource(TknGfx *pGfx, TknHashSet *pBindGroupPtrHashSet, void *pResource, void *pEmptyResource);
 TknUniformBuffer *tknCreateUniformBuffer(TknGfx *pGfx, TknFormat *pTknFormat, uint32_t size);
 void tknDestroyUniformBuffer(TknGfx *pGfx, TknUniformBuffer *pTknUniformBuffer);
+TknSampler *tknCreateSampler(TknGfx *pGfx, VkFilter magFilter, VkFilter minFilter, VkSamplerAddressMode addressModeU, VkSamplerAddressMode addressModeV);
+void tknDestroySampler(TknGfx *pGfx, TknSampler *pTknSampler);
