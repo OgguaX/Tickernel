@@ -300,7 +300,6 @@ addToLibrary({
                 }
             }
         }
-        if (entries.size === 0) tknFail(`No shader uses group ${group}`);
         for (const entry of entries.values()) {
             if (entry.buffer && entry.buffer.minBindingSize > tknMaxUniformBindingSize) {
                 tknFail(`Binding ${entry.binding} of group ${group} reads ${entry.buffer.minBindingSize} bytes, more than ${tknMaxUniformBindingSize}`);

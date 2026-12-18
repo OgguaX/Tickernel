@@ -7,20 +7,24 @@ add_subdirectory(lua)
 add_custom_target(${PROJECT_NAME} ALL)
 add_dependencies(${PROJECT_NAME} TickernelLua)
 
-## Compile the WGSL shaders (assets/wgslShaders) to SPIR-V (assets/spvShaders), with tools of the environment like glslc:
+## Build the shaders from res/wgsl: each <name>.wgsl, its includes (res/wgsl/include) expanded, is written to
+## assets/wgslShaders, which the Web runs, then compiled to SPIR-V (assets/spvShaders) with tools of the environment like glslc:
 ## - tint, the WGSL compiler of Chrome (https://dawn.googlesource.com/dawn, src/tint), compiles one entry point per module
 ## - spirv-link (Vulkan SDK) joins them, so each shader is one module holding every entry point, as on the Web
 find_program(TINT tint REQUIRED)
 find_program(SPIRV_LINK spirv-link REQUIRED)
+set(WGSL_SOURCE_DIR ${CMAKE_SOURCE_DIR}/res/wgsl)
 set(WGSL_SHADER_DIR ${CMAKE_SOURCE_DIR}/assets/wgslShaders)
 set(SPV_SHADER_DIR ${CMAKE_SOURCE_DIR}/assets/spvShaders)
-file(MAKE_DIRECTORY ${SPV_SHADER_DIR} ${CMAKE_BINARY_DIR}/shaders)
-file(GLOB WGSL_FILES CONFIGURE_DEPENDS ${WGSL_SHADER_DIR}/*.wgsl)
+file(MAKE_DIRECTORY ${WGSL_SHADER_DIR} ${SPV_SHADER_DIR} ${CMAKE_BINARY_DIR}/shaders)
+file(GLOB WGSL_SOURCE_FILES CONFIGURE_DEPENDS ${WGSL_SOURCE_DIR}/*.wgsl)
+file(GLOB WGSL_INCLUDE_FILES CONFIGURE_DEPENDS ${WGSL_SOURCE_DIR}/include/*.wgsl)
 set(SPIRV_FILES)
-foreach(WGSL_FILE ${WGSL_FILES})
-    get_filename_component(SHADER_NAME ${WGSL_FILE} NAME_WE)
-    # Entry points: the functions marked @vertex, @fragment or @compute
-    file(READ ${WGSL_FILE} WGSL_CODE)
+foreach(WGSL_SOURCE_FILE ${WGSL_SOURCE_FILES})
+    get_filename_component(SHADER_NAME ${WGSL_SOURCE_FILE} NAME_WE)
+    set(WGSL_FILE ${WGSL_SHADER_DIR}/${SHADER_NAME}.wgsl)
+    # Entry points: the functions marked @vertex, @fragment or @compute, which the includes do not declare
+    file(READ ${WGSL_SOURCE_FILE} WGSL_CODE)
     string(REGEX MATCHALL "@(vertex|fragment|compute)[ \t\r\n]+fn[ \t]+[A-Za-z_][A-Za-z0-9_]*" ENTRY_POINT_MATCHES "${WGSL_CODE}")
     set(ENTRY_POINT_SPIRV_FILES)
     set(TINT_COMMANDS)
@@ -30,6 +34,14 @@ foreach(WGSL_FILE ${WGSL_FILES})
         list(APPEND TINT_COMMANDS COMMAND ${TINT} --format spirv --ep ${ENTRY_POINT} -o ${ENTRY_POINT_SPIRV_FILE} ${WGSL_FILE})
         list(APPEND ENTRY_POINT_SPIRV_FILES ${ENTRY_POINT_SPIRV_FILE})
     endforeach()
+    add_custom_command(
+        OUTPUT ${WGSL_FILE}
+        COMMAND ${CMAKE_COMMAND} -DSOURCE=${WGSL_SOURCE_FILE} -DINCLUDE_DIR=${WGSL_SOURCE_DIR}/include -DOUTPUT=${WGSL_FILE} -P ${WGSL_SOURCE_DIR}/expandIncludes.cmake
+        MAIN_DEPENDENCY ${WGSL_SOURCE_FILE}
+        DEPENDS ${WGSL_INCLUDE_FILES} ${WGSL_SOURCE_DIR}/expandIncludes.cmake
+        COMMENT "Expanding shader: ${SHADER_NAME}"
+        VERBATIM
+    )
     set(SPIRV_FILE ${SPV_SHADER_DIR}/${SHADER_NAME}.spv)
     add_custom_command(
         OUTPUT ${SPIRV_FILE}

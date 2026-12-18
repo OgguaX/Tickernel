@@ -1,39 +1,29 @@
 -- Entry script, driven by lua/src/tknLua.c: start / update / stop.
--- Deferred rendering of three instances of a triangle: the geometry pass writes the G-buffer (albedo, normal),
--- the lighting pass reads it pixel by pixel and shades the swapchain.
+-- Deferred rendering of the voxel model mushroom.tvox, the camera circling it: the geometry pass (voxel.wgsl) writes the
+-- G-buffer (albedo, normal), the lighting pass (lighting.wgsl) reads it pixel by pixel and shades the swapchain.
 require("tknConstants")
+local voxelConfig = require("voxelConfig")
 
 local main = {}
 
+-- The bind groups by how often they change, as declared by res/wgsl/include/global.wgsl. Every pipeline's layout is
+-- {global, pass, pipeline}: a group it leaves unused has the empty layout, and the empty bind group is set there.
+local GLOBAL_GROUP = 0
+local PASS_GROUP = 1
+local PIPELINE_GROUP = 2
+
 -- The data layouts of the geometry pass, defined here as in WebGPU, not by the shader: the shader only names the
--- @locations it reads. A GeometryVertex of deferred.wgsl is position, normal and albedo; a GeometryInstance offset and scale.
-local geometryVertexBufferLayout = {
-    arrayStride = 36,
-    {shaderLocation = 0, format = tkn.TKN_VERTEX_FORMAT_FLOAT32X3, offset = 0}, -- position
-    {shaderLocation = 1, format = tkn.TKN_VERTEX_FORMAT_FLOAT32X3, offset = 12}, -- normal
-    {shaderLocation = 2, format = tkn.TKN_VERTEX_FORMAT_FLOAT32X3, offset = 24}, -- albedo
+-- @locations it reads. The mesh is the corners of a quad, each instance a Voxel of voxel.wgsl.
+local quadVertexBufferLayout = {
+    arrayStride = 8,
+    {shaderLocation = 0, format = tkn.TKN_VERTEX_FORMAT_FLOAT32X2, offset = 0}, -- corner
 }
-local geometryInstanceBufferLayout = {
-    arrayStride = 16,
-    {shaderLocation = 3, format = tkn.TKN_VERTEX_FORMAT_FLOAT32X3, offset = 0}, -- offset
-    {shaderLocation = 4, format = tkn.TKN_VERTEX_FORMAT_FLOAT32, offset = 12}, -- scale
+local voxelInstanceBufferLayout = {
+    arrayStride = 20,
+    {shaderLocation = 1, format = tkn.TKN_VERTEX_FORMAT_FLOAT32X3, offset = 0}, -- position
+    {shaderLocation = 2, format = tkn.TKN_VERTEX_FORMAT_UINT32, offset = 12}, -- color
+    {shaderLocation = 3, format = tkn.TKN_VERTEX_FORMAT_UINT32, offset = 16}, -- normalMask
 }
-
--- A vertex of geometryVertexBufferLayout. The normal leans away from the center, so the moving light shades across the triangle.
-local function packGeometryVertex(x, y, r, g, b)
-    local length = math.sqrt(x * x + y * y + 1)
-    return string.pack("<fffffffff", x, y, 0, x / length, y / length, 1 / length, r, g, b)
-end
-
--- Instances of geometryInstanceBufferLayout: three triangles breathing out of step
-local function packGeometryInstances(time)
-    local instances = {}
-    for instanceIndex, offset in ipairs({{0.0, 0.35}, {-0.45, -0.35}, {0.45, -0.35}}) do
-        local scale = 0.45 + 0.1 * math.sin(time * 2 + instanceIndex * 2)
-        instances[instanceIndex] = string.pack("<ffff", offset[1], offset[2], 0, scale)
-    end
-    return table.concat(instances), #instances
-end
 
 -- The code of shader `name` in the format the platform runs, compiled from wgslShaders/name.wgsl
 local function readShader(assetsPath, name)
@@ -45,51 +35,117 @@ local function readShader(assetsPath, name)
     return code
 end
 
+-- The voxels of a .tvox (version 2, written by main's tknVoxel.lua) as instances of voxelInstanceBufferLayout, centered
+-- on the origin. A voxel with no open face is hidden by its neighbors and left out.
+local function readTvoxInstances(path)
+    local file = assert(io.open(path, "rb"))
+    local data = file:read("a")
+    file:close()
+    local magic, version, sizeX, sizeY, sizeZ, voxelCount, position = string.unpack("<c4I4I4I4I4I4", data)
+    assert(magic == "TVOX" and version == 2, path .. " is not a version 2 .tvox")
+    local instances = {}
+    for _ = 1, voxelCount do
+        local x, y, z, materialId, normalMask
+        x, y, z, materialId, normalMask, position = string.unpack("<I2I2I2I1I4", data, position)
+        if normalMask & 0x3F ~= 0 then
+            local rgba = voxelConfig[materialId].color -- 0xRRGGBBAA
+            local color = (rgba >> 24) | ((rgba >> 16) & 0xFF) << 8 | ((rgba >> 8) & 0xFF) << 16 | (rgba & 0xFF) << 24
+            -- The coordinates run from 1 to the size
+            instances[#instances + 1] = string.pack("<fffI4I4", x - (sizeX + 1) / 2, y - (sizeY + 1) / 2, z - (sizeZ + 1) / 2, color, normalMask)
+        end
+    end
+    return table.concat(instances), #instances
+end
+
+local function cross(a, b)
+    return {a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1]}
+end
+
+local function normalize(v)
+    local length = math.sqrt(v[1] * v[1] + v[2] * v[2] + v[3] * v[3])
+    return {v[1] / length, v[2] / length, v[3] / length}
+end
+
+local function dot(a, b)
+    return a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+end
+
+-- The Global of global.wgsl: matrices column by column, as WGSL stores them. The view looks from eye at the origin, z up;
+-- the projection is WebGPU's, depth from 0 at near to 1 at far.
+local function packGlobal(eye, aspect, time)
+    local back = normalize(eye)
+    local right = normalize(cross({0, 0, 1}, back))
+    local up = cross(back, right)
+    local f = 1 / math.tan(math.rad(45) / 2)
+    local near, far = 1, 200
+    return string.pack("<" .. string.rep("f", 33),
+        right[1], up[1], back[1], 0,
+        right[2], up[2], back[2], 0,
+        right[3], up[3], back[3], 0,
+        -dot(right, eye), -dot(up, eye), -dot(back, eye), 1,
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, far / (near - far), -1,
+        0, 0, near * far / (near - far), 0,
+        time)
+end
+
 function main.start(pTknGfx, assetsPath)
     main.pAlbedoAttachment = tkn.tknCreateAttachmentPtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_RGBA8_UNORM)
     main.pNormalAttachment = tkn.tknCreateAttachmentPtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_RGBA16_FLOAT)
+    main.pDepthAttachment = tkn.tknCreateAttachmentPtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_DEPTH32_FLOAT)
     main.pSwapchainAttachment = tkn.tknGetSwapchainAttachmentPtr(pTknGfx)
-    main.pTriangleMesh = tkn.tknCreateMeshPtr(pTknGfx, packGeometryVertex(0.0, 0.7, 1.0, 0.3, 0.3) .. packGeometryVertex(-0.7, -0.6, 0.3, 1.0, 0.3) .. packGeometryVertex(0.7, -0.6, 0.3, 0.3, 1.0), tkn.TKN_INDEX_FORMAT_UINT16, string.pack("<I2I2I2", 0, 1, 2), 3)
-    main.pTriangleInstance = tkn.tknCreateInstancePtr(pTknGfx, packGeometryInstances(0))
+    -- A quad of two counter-clockwise triangles, a voxel wide
+    main.pQuadMesh = tkn.tknCreateMeshPtr(pTknGfx, string.pack("<ffffffff", -0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5), tkn.TKN_INDEX_FORMAT_UINT16, string.pack("<I2I2I2I2I2I2", 0, 1, 2, 0, 2, 3), 6)
+    main.pVoxelInstance = tkn.tknCreateInstancePtr(pTknGfx, readTvoxInstances(assetsPath .. "/models/mushroom.tvox"))
 
-    main.pShader = tkn.tknCreateShaderPtr(pTknGfx, readShader(assetsPath, "deferred"))
-    -- struct Global in deferred.wgsl: one f32, padded to 16 bytes as tint reads uniforms in whole vec4s
-    main.pGlobalUniformBuffer = tkn.tknCreateUniformBufferPtr(pTknGfx, 16)
-    -- Bind group layouts are reflected from the shader
-    main.pLightingBindGroupLayout = tkn.tknCreateBindGroupLayoutPtr(pTknGfx, {main.pShader}, 0)
-    main.pLightingBindGroup = tkn.tknCreateBindGroupPtr(pTknGfx, main.pLightingBindGroupLayout, {{
+    main.pVoxelShader = tkn.tknCreateShaderPtr(pTknGfx, readShader(assetsPath, "voxel"))
+    main.pLightingShader = tkn.tknCreateShaderPtr(pTknGfx, readShader(assetsPath, "lighting"))
+
+    -- Bind group layouts are reflected from the shaders. The global one is made from every shader, as every pipeline shares it.
+    main.pEmptyBindGroupLayout = tkn.tknCreateBindGroupLayoutPtr(pTknGfx, {}, 0)
+    main.pEmptyBindGroup = tkn.tknCreateBindGroupPtr(pTknGfx, main.pEmptyBindGroupLayout, {})
+    main.pGlobalUniformBuffer = tkn.tknCreateUniformBufferPtr(pTknGfx, 144) -- Global: two mat4x4f and an f32, rounded up to 16 bytes
+    main.pGlobalBindGroupLayout = tkn.tknCreateBindGroupLayoutPtr(pTknGfx, {main.pVoxelShader, main.pLightingShader}, GLOBAL_GROUP)
+    main.pGlobalBindGroup = tkn.tknCreateBindGroupPtr(pTknGfx, main.pGlobalBindGroupLayout, {{
         binding = 0,
         pResource = main.pGlobalUniformBuffer,
-    }, {
-        binding = 1,
+    }})
+    main.pLightingPassBindGroupLayout = tkn.tknCreateBindGroupLayoutPtr(pTknGfx, {main.pLightingShader}, PASS_GROUP)
+    main.pLightingPassBindGroup = tkn.tknCreateBindGroupPtr(pTknGfx, main.pLightingPassBindGroupLayout, {{
+        binding = 0,
         pResource = main.pAlbedoAttachment,
     }, {
-        binding = 2,
+        binding = 1,
         pResource = main.pNormalAttachment,
     }})
 
-    main.pGeometryPipeline = tkn.tknCreatePipelinePtr(pTknGfx, {
-        pShader = main.pShader,
-        vertexEntryPoint = "vsGeometry",
-        fragmentEntryPoint = "fsGeometry",
-        vertexBufferLayout = geometryVertexBufferLayout,
-        instanceBufferLayout = geometryInstanceBufferLayout,
+    main.pVoxelPipeline = tkn.tknCreatePipelinePtr(pTknGfx, {
+        pShader = main.pVoxelShader,
+        vertexEntryPoint = "vsVoxel",
+        fragmentEntryPoint = "fsVoxel",
+        vertexBufferLayout = quadVertexBufferLayout,
+        instanceBufferLayout = voxelInstanceBufferLayout,
+        bindGroupLayoutPtrs = {main.pGlobalBindGroupLayout, main.pEmptyBindGroupLayout, main.pEmptyBindGroupLayout},
         colorAttachmentPtrs = {main.pAlbedoAttachment, main.pNormalAttachment},
         cullMode = tkn.TKN_CULL_MODE_NONE,
+        pDepthAttachment = main.pDepthAttachment,
+        depthWriteEnabled = true,
+        depthCompareFunction = tkn.TKN_COMPARE_FUNCTION_LESS,
     })
     main.pLightingPipeline = tkn.tknCreatePipelinePtr(pTknGfx, {
-        pShader = main.pShader,
+        pShader = main.pLightingShader,
         vertexEntryPoint = "vsLighting",
         fragmentEntryPoint = "fsLighting",
-        bindGroupLayoutPtrs = {main.pLightingBindGroupLayout},
+        bindGroupLayoutPtrs = {main.pGlobalBindGroupLayout, main.pLightingPassBindGroupLayout, main.pEmptyBindGroupLayout},
         colorAttachmentPtrs = {main.pSwapchainAttachment},
         cullMode = tkn.TKN_CULL_MODE_NONE,
     })
 end
 
-function main.update(pTknGfx, time)
-    tkn.tknUpdateUniformBufferPtr(pTknGfx, main.pGlobalUniformBuffer, string.pack("<f", time)) -- Global: time
-    tkn.tknUpdateInstancePtr(pTknGfx, main.pTriangleInstance, packGeometryInstances(time))
+function main.update(pTknGfx, time, width, height)
+    local angle = time * 0.5
+    tkn.tknUpdateUniformBufferPtr(pTknGfx, main.pGlobalUniformBuffer, packGlobal({30 * math.cos(angle), 30 * math.sin(angle), 15}, width / height, time))
 
     tkn.tknBeginRenderPassPtr(pTknGfx, {
         colorAttachments = {{
@@ -103,9 +159,16 @@ function main.update(pTknGfx, time)
             storeOp = tkn.TKN_STORE_OP_STORE,
             clearColor = {0, 0, 0, 0},
         }},
+        pDepthAttachment = main.pDepthAttachment,
+        depthLoadOp = tkn.TKN_LOAD_OP_CLEAR,
+        depthStoreOp = tkn.TKN_STORE_OP_DISCARD,
+        depthClearValue = 1,
     })
-    tkn.tknSetPipelinePtr(pTknGfx, main.pGeometryPipeline)
-    tkn.tknDrawMeshPtr(pTknGfx, main.pTriangleMesh, main.pTriangleInstance)
+    tkn.tknSetBindGroupPtr(pTknGfx, GLOBAL_GROUP, main.pGlobalBindGroup)
+    tkn.tknSetBindGroupPtr(pTknGfx, PASS_GROUP, main.pEmptyBindGroup)
+    tkn.tknSetBindGroupPtr(pTknGfx, PIPELINE_GROUP, main.pEmptyBindGroup)
+    tkn.tknSetPipelinePtr(pTknGfx, main.pVoxelPipeline)
+    tkn.tknDrawMeshPtr(pTknGfx, main.pQuadMesh, main.pVoxelInstance)
     tkn.tknEndRenderPassPtr(pTknGfx)
 
     tkn.tknBeginRenderPassPtr(pTknGfx, {
@@ -116,21 +179,29 @@ function main.update(pTknGfx, time)
             clearColor = {0, 0, 0, 1},
         }},
     })
+    tkn.tknSetBindGroupPtr(pTknGfx, GLOBAL_GROUP, main.pGlobalBindGroup)
+    tkn.tknSetBindGroupPtr(pTknGfx, PASS_GROUP, main.pLightingPassBindGroup)
+    tkn.tknSetBindGroupPtr(pTknGfx, PIPELINE_GROUP, main.pEmptyBindGroup)
     tkn.tknSetPipelinePtr(pTknGfx, main.pLightingPipeline)
-    tkn.tknSetBindGroupPtr(pTknGfx, 0, main.pLightingBindGroup)
     tkn.tknDrawPtr(pTknGfx, 3) -- Fullscreen triangle
     tkn.tknEndRenderPassPtr(pTknGfx)
 end
 
 function main.stop(pTknGfx)
     tkn.tknDestroyPipelinePtr(pTknGfx, main.pLightingPipeline)
-    tkn.tknDestroyPipelinePtr(pTknGfx, main.pGeometryPipeline)
-    tkn.tknDestroyBindGroupPtr(pTknGfx, main.pLightingBindGroup)
-    tkn.tknDestroyBindGroupLayoutPtr(pTknGfx, main.pLightingBindGroupLayout)
-    tkn.tknDestroyShaderPtr(pTknGfx, main.pShader)
-    tkn.tknDestroyInstancePtr(pTknGfx, main.pTriangleInstance)
-    tkn.tknDestroyMeshPtr(pTknGfx, main.pTriangleMesh)
+    tkn.tknDestroyPipelinePtr(pTknGfx, main.pVoxelPipeline)
+    tkn.tknDestroyBindGroupPtr(pTknGfx, main.pLightingPassBindGroup)
+    tkn.tknDestroyBindGroupLayoutPtr(pTknGfx, main.pLightingPassBindGroupLayout)
+    tkn.tknDestroyBindGroupPtr(pTknGfx, main.pGlobalBindGroup)
+    tkn.tknDestroyBindGroupLayoutPtr(pTknGfx, main.pGlobalBindGroupLayout)
     tkn.tknDestroyUniformBufferPtr(pTknGfx, main.pGlobalUniformBuffer)
+    tkn.tknDestroyBindGroupPtr(pTknGfx, main.pEmptyBindGroup)
+    tkn.tknDestroyBindGroupLayoutPtr(pTknGfx, main.pEmptyBindGroupLayout)
+    tkn.tknDestroyShaderPtr(pTknGfx, main.pLightingShader)
+    tkn.tknDestroyShaderPtr(pTknGfx, main.pVoxelShader)
+    tkn.tknDestroyInstancePtr(pTknGfx, main.pVoxelInstance)
+    tkn.tknDestroyMeshPtr(pTknGfx, main.pQuadMesh)
+    tkn.tknDestroyAttachmentPtr(pTknGfx, main.pDepthAttachment)
     tkn.tknDestroyAttachmentPtr(pTknGfx, main.pNormalAttachment)
     tkn.tknDestroyAttachmentPtr(pTknGfx, main.pAlbedoAttachment)
 end

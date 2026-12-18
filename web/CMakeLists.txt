@@ -18,6 +18,7 @@ set(ASSETS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../assets)
 target_link_options(tkn PRIVATE
     "SHELL:--js-library ${HOST_JS_LIBRARY}"
     "SHELL:--preload-file ${ASSETS_DIR}/lua@/assets/lua"
-    "SHELL:--preload-file ${ASSETS_DIR}/wgslShaders@/assets/wgslShaders")
-file(GLOB_RECURSE ASSET_FILES CONFIGURE_DEPENDS ${ASSETS_DIR}/lua/* ${ASSETS_DIR}/wgslShaders/*)
+    "SHELL:--preload-file ${ASSETS_DIR}/wgslShaders@/assets/wgslShaders"
+    "SHELL:--preload-file ${ASSETS_DIR}/models@/assets/models")
+file(GLOB_RECURSE ASSET_FILES CONFIGURE_DEPENDS ${ASSETS_DIR}/lua/* ${ASSETS_DIR}/wgslShaders/* ${ASSETS_DIR}/models/*)
 set_property(TARGET tkn APPEND PROPERTY LINK_DEPENDS ${HOST_JS_LIBRARY} ${ASSET_FILES})

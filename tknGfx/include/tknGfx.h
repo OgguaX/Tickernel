@@ -22,6 +22,8 @@ const char *tknGetShaderFormat(void);
 void *tknCreateShaderPtr(void *pTknGfx, const void *code, uint32_t codeSize);
 void tknDestroyShaderPtr(void *pTknGfx, void *pShader);
 
+// The layout of the bindings of group that the shaders use, visible to the stages that use each. A layout shared by
+// several pipelines is made from all their shaders; one no shader uses is empty, for a group a pipeline leaves unused.
 void *tknCreateBindGroupLayoutPtr(void *pTknGfx, uint32_t shaderCount, void *const *shaderPtrs, uint32_t group);
 void tknDestroyBindGroupLayoutPtr(void *pTknGfx, void *pBindGroupLayout);
 

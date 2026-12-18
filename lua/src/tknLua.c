@@ -94,6 +94,8 @@ void tknUpdateEnginePtr(void *pTknEngine, uint32_t width, uint32_t height, doubl
     tknBeginFramePtr(pEngine->pTknGfx, width, height);
     pushMainFunction(pEngine, "update");
     lua_pushnumber(pEngine->pLuaState, time);
-    callMainFunction(pEngine, 2);
+    lua_pushinteger(pEngine->pLuaState, width);
+    lua_pushinteger(pEngine->pLuaState, height);
+    callMainFunction(pEngine, 4);
     tknEndFramePtr(pEngine->pTknGfx);
 }

@@ -57,7 +57,6 @@ void *tknCreateBindGroupLayoutPtr(void *pTknGfx, uint32_t shaderCount, void *con
             }
         }
     }
-    tknAssert(entryCount > 0, "No shader uses group %u", group);
     for (uint32_t entryIndex = 0; entryIndex < entryCount; entryIndex++)
     {
         tknAssert(minBindingSizes[entryIndex] <= TKN_MAX_UNIFORM_BINDING_SIZE, "Binding %u of group %u reads %u bytes, more than %u",
