@@ -1,7 +1,7 @@
 // Generated from res/wgsl/lighting.wgsl by res/wgsl/expandIncludes.cmake: edit that file
 // ───────────── Lighting pass: reads the G-buffer at its own pixel ─────────────
 // The bind groups by how often they change, as the descriptor sets of Tickernel main: every pipeline's layout is
-// {global, pass, pipeline} (main.lua), a group that is not used being empty
+// {global, pass, pipeline} (tkn.lua), a group that is not used being empty
 const GLOBAL_GROUP = 0; // Once per frame, the same for every pass
 const PASS_GROUP = 1; // Once per render pass
 const PIPELINE_GROUP = 2; // Once per pipeline: its own resources, as a material's textures

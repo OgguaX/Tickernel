@@ -5,6 +5,7 @@
 #include "tknGfx.h"
 
 #define TKN_MAX_ENTRY_COUNT 16
+#define TKN_LOAD_OP_CLEAR 1 // tkn.TKN_LOAD_OP_CLEAR of tknConstants.lua
 
 // ───────────── Table fields ─────────────
 static void *getFieldPointer(lua_State *pLuaState, int tableIndex, const char *key)
@@ -508,7 +509,8 @@ static int luaDestroyPipelinePtr(lua_State *pLuaState)
 
 // ───────────── Command recording ─────────────
 // tkn.tknBeginRenderPassPtr(pTknGfx, {colorAttachments = {{pAttachment, loadOp, storeOp, clearColor = {r, g, b, a}}, ...},
-//     pDepthAttachment = nil, depthLoadOp, depthStoreOp, depthClearValue}): the depth fields are only read with a depth attachment
+//     pDepthAttachment = nil, depthLoadOp, depthStoreOp, depthClearValue}): clearColor is only read with TKN_LOAD_OP_CLEAR,
+//     as WebGPU's clearValue, and the depth fields only with a depth attachment
 static int luaBeginRenderPassPtr(lua_State *pLuaState)
 {
     luaL_checktype(pLuaState, 2, LUA_TTABLE);
@@ -518,7 +520,7 @@ static int luaBeginRenderPassPtr(lua_State *pLuaState)
     void *colorAttachmentPtrs[TKN_MAX_ENTRY_COUNT];
     uint32_t colorLoadOps[TKN_MAX_ENTRY_COUNT];
     uint32_t colorStoreOps[TKN_MAX_ENTRY_COUNT];
-    float clearColors[TKN_MAX_ENTRY_COUNT * 4];
+    float clearColors[TKN_MAX_ENTRY_COUNT * 4] = {0}; // Read only for the attachments cleared
     for (uint32_t attachmentIndex = 0; attachmentIndex < colorAttachmentCount; attachmentIndex++)
     {
         lua_rawgeti(pLuaState, colorAttachmentsIndex, attachmentIndex + 1);
@@ -526,14 +528,18 @@ static int luaBeginRenderPassPtr(lua_State *pLuaState)
         colorAttachmentPtrs[attachmentIndex] = getFieldPointer(pLuaState, attachmentTableIndex, "pAttachment");
         colorLoadOps[attachmentIndex] = (uint32_t)checkFieldInteger(pLuaState, attachmentTableIndex, "loadOp");
         colorStoreOps[attachmentIndex] = (uint32_t)checkFieldInteger(pLuaState, attachmentTableIndex, "storeOp");
-        lua_getfield(pLuaState, attachmentTableIndex, "clearColor");
-        for (int componentIndex = 0; componentIndex < 4; componentIndex++)
+        if (TKN_LOAD_OP_CLEAR == colorLoadOps[attachmentIndex])
         {
-            lua_rawgeti(pLuaState, -1, componentIndex + 1);
-            clearColors[attachmentIndex * 4 + componentIndex] = (float)luaL_checknumber(pLuaState, -1);
-            lua_pop(pLuaState, 1);
+            lua_getfield(pLuaState, attachmentTableIndex, "clearColor");
+            for (int componentIndex = 0; componentIndex < 4; componentIndex++)
+            {
+                lua_rawgeti(pLuaState, -1, componentIndex + 1);
+                clearColors[attachmentIndex * 4 + componentIndex] = (float)luaL_checknumber(pLuaState, -1);
+                lua_pop(pLuaState, 1);
+            }
+            lua_pop(pLuaState, 1); // clearColor
         }
-        lua_pop(pLuaState, 2); // clearColor and the attachment table
+        lua_pop(pLuaState, 1); // The attachment table
     }
     lua_pop(pLuaState, 1); // colorAttachments
     void *pDepthAttachment = getFieldPointer(pLuaState, 2, "pDepthAttachment");

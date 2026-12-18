@@ -4,7 +4,7 @@
 // (gl_PointSize). WebGPU's points are one pixel, so the square is an instanced quad: the mesh is its corners, the
 // instances the voxels. The pass and pipeline groups are empty.
 // The bind groups by how often they change, as the descriptor sets of Tickernel main: every pipeline's layout is
-// {global, pass, pipeline} (main.lua), a group that is not used being empty
+// {global, pass, pipeline} (tkn.lua), a group that is not used being empty
 const GLOBAL_GROUP = 0; // Once per frame, the same for every pass
 const PASS_GROUP = 1; // Once per render pass
 const PIPELINE_GROUP = 2; // Once per pipeline: its own resources, as a material's textures
@@ -17,7 +17,7 @@ struct Global { // Laid out by globalFields in main.lua
 @group(GLOBAL_GROUP) @binding(0) var<uniform> global: Global;
 
 
-struct Voxel { // An instance, laid out by voxelInstanceFields in main.lua
+struct Voxel { // An instance, laid out by voxelInstanceFields in deferredRenderPass.lua
     @location(1) position: vec3f, // The voxel's center
     @location(2) color: u32, // RGBA8, red in the lowest byte
     @location(3) normalMask: u32, // Bit i set: neighbor i of the tvox order is empty. Bits 0 to 5: -x +x -y +y -z +z

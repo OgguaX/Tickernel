@@ -1,6 +1,6 @@
 // ───────────── Overlay: a textured quad blended over the frame ─────────────
 // Its opacity is the color texture's alpha times the mask's red, as a UI image under a font's coverage. The pipeline
-// group holds the textures and the sampler; the global and pass groups are the lighting pass's.
+// group holds the textures and the sampler; the pass group is empty (uiRenderPass.lua).
 #include "global.wgsl"
 
 @group(PIPELINE_GROUP) @binding(0) var colorTexture: texture_2d<f32>; // RGBA8

@@ -1,9 +1,9 @@
 // Generated from res/wgsl/overlay.wgsl by res/wgsl/expandIncludes.cmake: edit that file
 // ───────────── Overlay: a textured quad blended over the frame ─────────────
 // Its opacity is the color texture's alpha times the mask's red, as a UI image under a font's coverage. The pipeline
-// group holds the textures and the sampler; the global and pass groups are the lighting pass's.
+// group holds the textures and the sampler; the pass group is empty (uiRenderPass.lua).
 // The bind groups by how often they change, as the descriptor sets of Tickernel main: every pipeline's layout is
-// {global, pass, pipeline} (main.lua), a group that is not used being empty
+// {global, pass, pipeline} (tkn.lua), a group that is not used being empty
 const GLOBAL_GROUP = 0; // Once per frame, the same for every pass
 const PASS_GROUP = 1; // Once per render pass
 const PIPELINE_GROUP = 2; // Once per pipeline: its own resources, as a material's textures

@@ -4,7 +4,7 @@
 // instances the voxels. The pass and pipeline groups are empty.
 #include "global.wgsl"
 
-struct Voxel { // An instance, laid out by voxelInstanceFields in main.lua
+struct Voxel { // An instance, laid out by voxelInstanceFields in deferredRenderPass.lua
     @location(1) position: vec3f, // The voxel's center
     @location(2) color: u32, // RGBA8, red in the lowest byte
     @location(3) normalMask: u32, // Bit i set: neighbor i of the tvox order is empty. Bits 0 to 5: -x +x -y +y -z +z
