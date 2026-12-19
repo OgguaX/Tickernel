@@ -7,6 +7,18 @@ local uiRenderPass = {}
 function uiRenderPass.setup(pTknGfx, assetsPath, pSwapchainAttachment)
     uiRenderPass.pSwapchainAttachment = pSwapchainAttachment
     uiRenderPass.pStencilAttachment = tkn.tknCreateAttachmentPtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_STENCIL8)
+    -- Over the swapchain as the passes before left it, with no mask yet
+    uiRenderPass.renderPass = {
+        colorAttachments = {{
+            pAttachment = pSwapchainAttachment,
+            loadOp = tkn.TKN_LOAD_OP_LOAD,
+            storeOp = tkn.TKN_STORE_OP_STORE,
+        }},
+        pDepthStencilAttachment = uiRenderPass.pStencilAttachment,
+        stencilLoadOp = tkn.TKN_LOAD_OP_CLEAR,
+        stencilStoreOp = tkn.TKN_STORE_OP_DISCARD,
+        stencilClearValue = 0,
+    }
     uiRenderPass.pShader = tkn.tknCreateShaderPtrWithName(pTknGfx, assetsPath, "ui")
     uiRenderPass.shaderPtrs = {uiRenderPass.pShader}
     -- An image's or a font's texture and the sampler (ui.wgsl), set per node
@@ -61,19 +73,8 @@ function uiRenderPass.createPipelines(pTknGfx, pGlobalBindGroupLayout, pEmptyBin
     uiRenderPass.pTextPipeline = create("fsText", tkn.TKN_STENCIL_OPERATION_KEEP)
 end
 
--- Over the swapchain as the passes before left it, with no mask yet
 function uiRenderPass.begin(pTknGfx, pGlobalBindGroup, pEmptyBindGroup)
-    tkn.tknBeginRenderPassPtr(pTknGfx, {
-        colorAttachments = {{
-            pAttachment = uiRenderPass.pSwapchainAttachment,
-            loadOp = tkn.TKN_LOAD_OP_LOAD,
-            storeOp = tkn.TKN_STORE_OP_STORE,
-        }},
-        pDepthStencilAttachment = uiRenderPass.pStencilAttachment,
-        stencilLoadOp = tkn.TKN_LOAD_OP_CLEAR,
-        stencilStoreOp = tkn.TKN_STORE_OP_DISCARD,
-        stencilClearValue = 0,
-    })
+    tkn.tknBeginRenderPassPtr(pTknGfx, uiRenderPass.renderPass)
     tkn.tknSetBindGroupPtr(pTknGfx, tkn.GLOBAL_GROUP, pGlobalBindGroup)
     tkn.tknSetBindGroupPtr(pTknGfx, tkn.PASS_GROUP, pEmptyBindGroup)
 end

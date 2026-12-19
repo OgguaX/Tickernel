@@ -34,7 +34,6 @@ void tknUpdateInstancePtr(void *pTknGfx, void *pInstance, uint32_t instanceCount
             memcpy(pTknInstance->buffer.pMappedData, pOldMappedData, (size_t)stride * pTknInstance->instanceCount);
         }
     }
-    tknWaitForFrame(pGfx);
     tknPackElements(pTknInstance->pTknFormat, writeCount, instances, (uint8_t *)pTknInstance->buffer.pMappedData + (size_t)stride * firstInstance);
     pTknInstance->instanceCount = instanceCount;
 }

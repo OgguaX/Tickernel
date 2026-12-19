@@ -21,6 +21,32 @@ function deferredRenderPass.setup(pTknGfx, assetsPath, pSwapchainAttachment)
     deferredRenderPass.pAlbedoAttachment = tkn.tknCreateAttachmentPtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_RGBA8_UNORM)
     deferredRenderPass.pNormalAttachment = tkn.tknCreateAttachmentPtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_RGBA16_FLOAT)
     deferredRenderPass.pDepthAttachment = tkn.tknCreateAttachmentPtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_DEPTH32_FLOAT)
+    -- The render passes, begun every frame: the geometry into the attachments, then the lighting over the cleared swapchain
+    deferredRenderPass.geometryRenderPass = {
+        colorAttachments = {{
+            pAttachment = deferredRenderPass.pAlbedoAttachment,
+            loadOp = tkn.TKN_LOAD_OP_CLEAR,
+            storeOp = tkn.TKN_STORE_OP_STORE,
+            clearColor = {0, 0, 0, 0}, -- Alpha 0 marks the background for the lighting pass
+        }, {
+            pAttachment = deferredRenderPass.pNormalAttachment,
+            loadOp = tkn.TKN_LOAD_OP_CLEAR,
+            storeOp = tkn.TKN_STORE_OP_STORE,
+            clearColor = {0, 0, 0, 0},
+        }},
+        pDepthStencilAttachment = deferredRenderPass.pDepthAttachment,
+        depthLoadOp = tkn.TKN_LOAD_OP_CLEAR,
+        depthStoreOp = tkn.TKN_STORE_OP_DISCARD,
+        depthClearValue = 1,
+    }
+    deferredRenderPass.lightingRenderPass = {
+        colorAttachments = {{
+            pAttachment = pSwapchainAttachment,
+            loadOp = tkn.TKN_LOAD_OP_CLEAR,
+            storeOp = tkn.TKN_STORE_OP_STORE,
+            clearColor = {0, 0, 0, 1},
+        }},
+    }
 
     deferredRenderPass.pQuadVertexFormat = tkn.tknCreateFormatPtr(pTknGfx, quadVertexFields)
     -- The format of the voxel instances drawn
@@ -68,23 +94,7 @@ end
 
 -- The instances of voxelInstancePtrs are made with pVoxelInstanceFormat; the swapchain is cleared
 function deferredRenderPass.record(pTknGfx, pGlobalBindGroup, pEmptyBindGroup, voxelInstancePtrs)
-    tkn.tknBeginRenderPassPtr(pTknGfx, {
-        colorAttachments = {{
-            pAttachment = deferredRenderPass.pAlbedoAttachment,
-            loadOp = tkn.TKN_LOAD_OP_CLEAR,
-            storeOp = tkn.TKN_STORE_OP_STORE,
-            clearColor = {0, 0, 0, 0}, -- Alpha 0 marks the background for the lighting pass
-        }, {
-            pAttachment = deferredRenderPass.pNormalAttachment,
-            loadOp = tkn.TKN_LOAD_OP_CLEAR,
-            storeOp = tkn.TKN_STORE_OP_STORE,
-            clearColor = {0, 0, 0, 0},
-        }},
-        pDepthStencilAttachment = deferredRenderPass.pDepthAttachment,
-        depthLoadOp = tkn.TKN_LOAD_OP_CLEAR,
-        depthStoreOp = tkn.TKN_STORE_OP_DISCARD,
-        depthClearValue = 1,
-    })
+    tkn.tknBeginRenderPassPtr(pTknGfx, deferredRenderPass.geometryRenderPass)
     tkn.tknSetBindGroupPtr(pTknGfx, tkn.GLOBAL_GROUP, pGlobalBindGroup)
     tkn.tknSetBindGroupPtr(pTknGfx, tkn.PASS_GROUP, pEmptyBindGroup)
     tkn.tknSetBindGroupPtr(pTknGfx, tkn.PIPELINE_GROUP, pEmptyBindGroup)
@@ -94,14 +104,7 @@ function deferredRenderPass.record(pTknGfx, pGlobalBindGroup, pEmptyBindGroup, v
     end
     tkn.tknEndRenderPassPtr(pTknGfx)
 
-    tkn.tknBeginRenderPassPtr(pTknGfx, {
-        colorAttachments = {{
-            pAttachment = deferredRenderPass.pSwapchainAttachment,
-            loadOp = tkn.TKN_LOAD_OP_CLEAR,
-            storeOp = tkn.TKN_STORE_OP_STORE,
-            clearColor = {0, 0, 0, 1},
-        }},
-    })
+    tkn.tknBeginRenderPassPtr(pTknGfx, deferredRenderPass.lightingRenderPass)
     tkn.tknSetBindGroupPtr(pTknGfx, tkn.GLOBAL_GROUP, pGlobalBindGroup)
     tkn.tknSetBindGroupPtr(pTknGfx, tkn.PASS_GROUP, deferredRenderPass.pLightingPassBindGroup)
     tkn.tknSetBindGroupPtr(pTknGfx, tkn.PIPELINE_GROUP, pEmptyBindGroup)

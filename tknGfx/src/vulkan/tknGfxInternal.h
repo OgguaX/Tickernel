@@ -2,6 +2,7 @@
 #include <vulkan/vulkan.h>
 #include <spirv_reflect.h>
 #include "tknCore.h"
+#include "tknGfx.h"
 
 // pPlatformContext of tknCreateGfxPtr, only read during that call. The host declares it alike: tknGfx.h declares no
 // platform's types. The host creates the instance (Vulkan 1.2 or later) and the surface, and destroys them after
@@ -19,9 +20,6 @@ typedef struct TknVulkanPlatformContext
 #define TKN_MAX_BIND_GROUP_COUNT 4
 #define TKN_MAX_BINDING_COUNT 16
 #define TKN_MAX_VERTEX_ATTRIBUTE_COUNT 16
-// Vulkan's guaranteed maxUniformBufferRange, within WebGPU's maxUniformBufferBindingSize: the size of the empty uniform
-// buffer, which must fit every uniform binding
-#define TKN_MAX_UNIFORM_BINDING_SIZE 16384
 
 // The SPIR-V's module and its reflection, for the bind group layouts and the pipelines made from it
 typedef struct TknShader
@@ -38,8 +36,8 @@ typedef struct TknAttachment
     VkImage vkImage;
     VkDeviceMemory vkDeviceMemory; // Unused by the swapchain attachment, whose images belong to the swapchain
     VkImageView vkImageView;
-    VkImageLayout vkImageLayout;           // Recorded layout, updated by tknTransitionAttachment
-    TknHashSet bindGroupPtrHashSet; // The bind groups that sample it: rewritten when it is resized or destroyed
+    VkImageLayout vkImageLayout; // Recorded layout, updated by tknTransitionAttachment
+    TknHashSet bindGroupPtrHashSet; // The bind groups that sample it: rewritten when it is resized, destroyed before it
 } TknAttachment;
 
 // The types are VkFormats of one 32-bit value: VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT or VK_FORMAT_R32_SFLOAT
@@ -51,17 +49,8 @@ typedef struct TknFormat
     uint32_t stride; // The size of an element: 4 bytes a value
 } TknFormat;
 
-typedef struct TknUniformBuffer
-{
-    TknFormat *pTknFormat;
-    VkBuffer vkBuffer;
-    VkDeviceMemory vkDeviceMemory;
-    void *pMappedData;
-    uint32_t size;
-    TknHashSet bindGroupPtrHashSet; // The bind groups that read it: rebound to the empty uniform buffer when it is destroyed
-} TknUniformBuffer;
-
-// A buffer that grows when written (tknWriteBuffer)
+// Host-visible and mapped for its whole life, or device-local and written by uploads (tknWriteBuffer). One that grows is
+// replaced by a larger one (tknGrowBuffer).
 typedef struct TknBuffer
 {
     VkBuffer vkBuffer; // VK_NULL_HANDLE until the first write
@@ -70,12 +59,12 @@ typedef struct TknBuffer
     void *pMappedData; // Host-visible buffers only
 } TknBuffer;
 
-// A replaced buffer, destroyed once no submitted work can use it
-typedef struct TknRetiredBuffer
+// Host-visible: an update is a copy into it
+typedef struct TknUniformBuffer
 {
-    VkBuffer vkBuffer;
-    VkDeviceMemory vkDeviceMemory;
-} TknRetiredBuffer;
+    TknFormat *pTknFormat;
+    TknBuffer buffer; // Of capacity the size of the WGSL struct
+} TknUniformBuffer;
 
 // Device-local: written through a staging buffer, as it changes rarely
 typedef struct TknMesh
@@ -87,7 +76,7 @@ typedef struct TknMesh
     uint32_t indexCount;
 } TknMesh;
 
-// Host-visible: packed into straight, as it may change every frame
+// Host-visible: packed straight into, as it may change every frame
 typedef struct TknInstance
 {
     TknFormat *pTknFormat;
@@ -98,7 +87,6 @@ typedef struct TknInstance
 typedef struct TknSampler
 {
     VkSampler vkSampler;
-    TknHashSet bindGroupPtrHashSet; // The bind groups that use it: rebound to the empty sampler when it is destroyed
 } TknSampler;
 
 typedef struct TknBindGroupLayout
@@ -125,6 +113,7 @@ typedef struct TknPipeline
     VkPipeline vkPipeline;
     VkPipelineLayout vkPipelineLayout;
     uint32_t bindGroupLayoutCount;
+    TknBindGroupLayout *bindGroupLayoutPtrs[TKN_MAX_BIND_GROUP_COUNT];
 } TknPipeline;
 
 typedef struct TknGfx
@@ -143,6 +132,7 @@ typedef struct TknGfx
 
     VkSwapchainKHR vkSwapchain;
     VkExtent2D vkExtent; // Frame size: the swapchain and every attachment
+    VkExtent2D requestedExtent; // The size last asked for, which vkExtent is within the surface's limits
     uint32_t swapchainImageCount;
     VkImage *swapchainImages;
     VkImageView *swapchainImageViews;
@@ -161,12 +151,7 @@ typedef struct TknGfx
     bool uploadRecording;
 
     TknHashSet attachmentPtrHashSet; // Every attachment but the swapchain's, resized with the frame
-    // What the bind groups of a destroyed resource are rebound to. tint declares a depth texture as a plain float image
-    // (OpTypeImage Depth 0), so one color image serves every texture binding (WebGPU: one color and one depth texture).
-    TknUniformBuffer *pEmptyUniformBuffer;
-    TknAttachment emptyAttachment;
-    TknSampler *pEmptySampler;
-    TknDynamicArray retiredBufferArray; // Of TknRetiredBuffer
+    TknDynamicArray retiredBufferArray; // Of TknBuffer: replaced, destroyed once no submitted work can use them
     TknBuffer stagingBuffer; // Host-visible: what is written to a device-local buffer or a texture goes through it
     VkDeviceSize stagingOffset; // Where the next write goes: the uploads not yet done read below it
 
@@ -176,22 +161,20 @@ typedef struct TknGfx
     TknAttachment *pRenderPassDepthStencilAttachment;
     TknPipeline *pTknPipeline;
     TknBindGroup *bindGroupPtrs[TKN_MAX_BIND_GROUP_COUNT];
-    VkPipelineLayout boundVkPipelineLayout; // The layout the bind groups were last bound with
-    uint32_t dirtyBindGroupMask; // The groups to bind at the next draw: set since, or the layout changed
+    TknBindGroupLayout *boundBindGroupLayoutPtrs[TKN_MAX_BIND_GROUP_COUNT]; // The layouts the groups were bound with, NULL if disturbed
+    uint32_t dirtyBindGroupMask; // The groups to bind at the next draw: set since, or bound with another layout
 } TknGfx;
 
 void tknAssertVkResult(VkResult vkResult);
 uint32_t tknGetMemoryTypeIndex(TknGfx *pGfx, uint32_t memoryTypeBits, VkMemoryPropertyFlags vkMemoryPropertyFlags);
 VkCommandBuffer tknGetUploadCommandBuffer(TknGfx *pGfx);
-void tknEndUploads(TknGfx *pGfx);
-void tknFlushUploads(TknGfx *pGfx);
-void tknCreateBuffer(TknGfx *pGfx, VkDeviceSize size, VkBufferUsageFlags vkBufferUsageFlags, VkMemoryPropertyFlags vkMemoryPropertyFlags, VkBuffer *pVkBuffer, VkDeviceMemory *pVkDeviceMemory);
+void tknCreateBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkDeviceSize capacity, VkBufferUsageFlags vkBufferUsageFlags, bool hostVisible);
 void tknGrowBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBufferUsageFlags, bool hostVisible, VkDeviceSize size);
 void tknWriteBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBufferUsageFlags, const void *data, VkDeviceSize size);
 void tknDestroyBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer);
 void *tknAllocateStaging(TknGfx *pGfx, VkDeviceSize size, VkDeviceSize *pOffset);
 void tknDestroyRetiredBuffers(TknGfx *pGfx);
-// The submitted frame may still use what is written or destroyed: this waits for it
+// The submitted frame may still use what is destroyed: this waits for it
 void tknWaitForFrame(TknGfx *pGfx);
 // WebGPU frees a destroyed object once the GPU is done with it: this waits for the submitted frame and the uploads
 void tknWaitForGpu(TknGfx *pGfx);
@@ -200,12 +183,8 @@ void tknWaitForGpu(TknGfx *pGfx);
 void tknPackElements(TknFormat *pTknFormat, uint32_t elementCount, const double *values, void *pData);
 
 void tknTransitionAttachment(VkCommandBuffer vkCommandBuffer, TknAttachment *pTknAttachment, VkImageLayout newLayout);
+VkImageSubresourceRange tknGetSubresourceRange(VkImageAspectFlags vkImageAspectFlags);
 void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExtent2D vkExtent);
 void tknDestroyAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment);
 
 void tknWriteBindGroup(TknGfx *pGfx, TknBindGroup *pTknBindGroup);
-void tknUnbindResource(TknGfx *pGfx, TknHashSet *pBindGroupPtrHashSet, void *pResource, void *pEmptyResource);
-TknUniformBuffer *tknCreateUniformBuffer(TknGfx *pGfx, TknFormat *pTknFormat, uint32_t size);
-void tknDestroyUniformBuffer(TknGfx *pGfx, TknUniformBuffer *pTknUniformBuffer);
-TknSampler *tknCreateSampler(TknGfx *pGfx, VkFilter magFilter, VkFilter minFilter, VkSamplerAddressMode addressModeU, VkSamplerAddressMode addressModeV);
-void tknDestroySampler(TknGfx *pGfx, TknSampler *pTknSampler);

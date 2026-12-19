@@ -92,7 +92,7 @@ void tknBeginRenderPassPtr(void *pTknGfx, uint32_t colorAttachmentCount, void *c
     // In WebGPU the pipeline and the bind groups are set per render pass
     pGfx->pTknPipeline = NULL;
     memset(pGfx->bindGroupPtrs, 0, sizeof(pGfx->bindGroupPtrs));
-    pGfx->boundVkPipelineLayout = VK_NULL_HANDLE;
+    memset(pGfx->boundBindGroupLayoutPtrs, 0, sizeof(pGfx->boundBindGroupLayoutPtrs));
 }
 
 // Any later render pass may sample an attachment, so it goes back to the sampled layout. The swapchain cannot be sampled:
@@ -141,17 +141,28 @@ void tknSetBindGroupPtr(void *pTknGfx, uint32_t groupIndex, void *pBindGroup)
     }
 }
 
-// Binds the groups set since the last draw, as Dawn: all of them once the pipeline's layout differs from the one they
-// were bound with
+// Binds the groups set since the last draw, as Dawn. Vulkan keeps a group bound across pipelines whose layouts have the
+// same bind group layouts up to it (pipeline layout compatibility): from the first that differs on, they are bound again.
 static void tknBindBindGroups(TknGfx *pGfx)
 {
     TknPipeline *pTknPipeline = pGfx->pTknPipeline;
-    if (pGfx->boundVkPipelineLayout != pTknPipeline->vkPipelineLayout)
+    uint32_t layoutCount = pTknPipeline->bindGroupLayoutCount;
+    uint32_t groupIndex = 0;
+    while (groupIndex < layoutCount && pGfx->boundBindGroupLayoutPtrs[groupIndex] == pTknPipeline->bindGroupLayoutPtrs[groupIndex])
     {
-        pGfx->boundVkPipelineLayout = pTknPipeline->vkPipelineLayout;
-        pGfx->dirtyBindGroupMask = ~0u;
+        groupIndex++;
     }
-    for (uint32_t groupIndex = 0; groupIndex < pTknPipeline->bindGroupLayoutCount; groupIndex++)
+    for (; groupIndex < layoutCount; groupIndex++)
+    {
+        pGfx->boundBindGroupLayoutPtrs[groupIndex] = pTknPipeline->bindGroupLayoutPtrs[groupIndex];
+        pGfx->dirtyBindGroupMask |= 1u << groupIndex;
+    }
+    uint32_t layoutMask = (1u << layoutCount) - 1;
+    if (0 == (pGfx->dirtyBindGroupMask & layoutMask))
+    {
+        return;
+    }
+    for (groupIndex = 0; groupIndex < layoutCount; groupIndex++)
     {
         if (pGfx->dirtyBindGroupMask & (1u << groupIndex))
         {
@@ -159,7 +170,12 @@ static void tknBindBindGroups(TknGfx *pGfx)
                                     groupIndex, 1, &pGfx->bindGroupPtrs[groupIndex]->vkDescriptorSet, 0, NULL);
         }
     }
-    pGfx->dirtyBindGroupMask = 0;
+    // Binding with a layout that has no group past layoutCount disturbs the groups bound there
+    for (groupIndex = layoutCount; groupIndex < TKN_MAX_BIND_GROUP_COUNT; groupIndex++)
+    {
+        pGfx->boundBindGroupLayoutPtrs[groupIndex] = NULL;
+    }
+    pGfx->dirtyBindGroupMask &= ~layoutMask;
 }
 
 void tknDrawPtr(void *pTknGfx, uint32_t vertexCount, uint32_t instanceCount)

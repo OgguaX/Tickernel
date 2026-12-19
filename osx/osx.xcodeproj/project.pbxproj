@@ -11,9 +11,7 @@
 		A1C0DE012F00000000000002 /* libTickernelLua.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A1C0DE012F00000000000012 /* libTickernelLua.a */; };
 		A1C0DE012F00000000000003 /* libfreetype.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A1C0DE012F00000000000013 /* libfreetype.a */; };
 		DE6CC33C2D3950F500D80E9A /* libvulkan.1.dylib in Frameworks */ = {isa = PBXBuildFile; fileRef = DE6CC33A2D3950F500D80E9A /* libvulkan.1.dylib */; };
-		DE6CC33D2D3950F500D80E9A /* libvulkan.1.3.296.dylib in Frameworks */ = {isa = PBXBuildFile; fileRef = DE6CC33B2D3950F500D80E9A /* libvulkan.1.3.296.dylib */; };
 		DE6CC33F2D39510500D80E9A /* libvulkan.1.dylib in Copy Files */ = {isa = PBXBuildFile; fileRef = DE6CC33A2D3950F500D80E9A /* libvulkan.1.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
-		DE6CC3402D39510500D80E9A /* libvulkan.1.3.296.dylib in Copy Files */ = {isa = PBXBuildFile; fileRef = DE6CC33B2D3950F500D80E9A /* libvulkan.1.3.296.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		DEE96E052E3FC89D003ED6AF /* assets in Resources */ = {isa = PBXBuildFile; fileRef = DEE96E042E3FC89D003ED6AF /* assets */; };
 /* End PBXBuildFile section */
 
@@ -25,7 +23,6 @@
 			dstSubfolderSpec = 10;
 			files = (
 				DE6CC33F2D39510500D80E9A /* libvulkan.1.dylib in Copy Files */,
-				DE6CC3402D39510500D80E9A /* libvulkan.1.3.296.dylib in Copy Files */,
 			);
 			name = "Copy Files";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -38,7 +35,6 @@
 		A1C0DE012F00000000000013 /* libfreetype.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libfreetype.a; path = ../build/lua/freetype/libfreetype.a; sourceTree = "<group>"; };
 		DE6CC0952D39397000D80E9A /* osx.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = osx.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DE6CC33A2D3950F500D80E9A /* libvulkan.1.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libvulkan.1.dylib; path = ../../../../../../usr/local/lib/libvulkan.1.dylib; sourceTree = "<group>"; };
-		DE6CC33B2D3950F500D80E9A /* libvulkan.1.3.296.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libvulkan.1.3.296.dylib; path = ../../../../../../usr/local/lib/libvulkan.1.3.296.dylib; sourceTree = "<group>"; };
 		DEE96E042E3FC89D003ED6AF /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = assets; path = ../assets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -84,12 +80,6 @@
 			path = ../freetype/include;
 			sourceTree = SOURCE_ROOT;
 		};
-		DEE1DEF12EB7E2710017F4F9 /* include */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			name = include;
-			path = ../cglm/include;
-			sourceTree = SOURCE_ROOT;
-		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -101,7 +91,6 @@
 				A1C0DE012F00000000000002 /* libTickernelLua.a in Frameworks */,
 				A1C0DE012F00000000000003 /* libfreetype.a in Frameworks */,
 				DE6CC33C2D3950F500D80E9A /* libvulkan.1.dylib in Frameworks */,
-				DE6CC33D2D3950F500D80E9A /* libvulkan.1.3.296.dylib in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -111,7 +100,6 @@
 		DE6CC08C2D39397000D80E9A = {
 			isa = PBXGroup;
 			children = (
-				DEE1DEF12EB7E2710017F4F9 /* include */,
 				DEE1DE272EB7E2650017F4F9 /* include */,
 				DEE1DDBE2EB7E2560017F4F9 /* include */,
 				DEDB5A552E6AD0DF0023753A /* include */,
@@ -137,7 +125,6 @@
 				A1C0DE012F00000000000012 /* libTickernelLua.a */,
 				A1C0DE012F00000000000013 /* libfreetype.a */,
 				DE6CC33A2D3950F500D80E9A /* libvulkan.1.dylib */,
-				DE6CC33B2D3950F500D80E9A /* libvulkan.1.3.296.dylib */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -164,7 +151,6 @@
 				DEDB5A552E6AD0DF0023753A /* include */,
 				DEE1DDBE2EB7E2560017F4F9 /* include */,
 				DEE1DE272EB7E2650017F4F9 /* include */,
-				DEE1DEF12EB7E2710017F4F9 /* include */,
 			);
 			name = osx;
 			packageProductDependencies = (

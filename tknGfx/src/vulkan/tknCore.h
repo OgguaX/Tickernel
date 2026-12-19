@@ -4,7 +4,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "tknGfx.h"
 
 // What Tickernel main's tknCore is: the asserts, the allocations and the collections of the Vulkan backend
 

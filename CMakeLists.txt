@@ -8,7 +8,7 @@ add_custom_target(${PROJECT_NAME} ALL)
 add_dependencies(${PROJECT_NAME} TickernelLua)
 
 ## Build the shaders from res/wgsl: each <name>.wgsl, its includes (res/wgsl/include) expanded, is written to
-## assets/wgslShaders, which the Web runs, then compiled to SPIR-V (assets/spvShaders) with tools of the environment like glslc:
+## assets/wgslShaders, which the Web runs, then compiled to SPIR-V (assets/spvShaders) with tools of the environment:
 ## - tint, the WGSL compiler of Chrome (https://dawn.googlesource.com/dawn, src/tint), compiles one entry point per module
 ## - spirv-link (Vulkan SDK) joins them, so each shader is one module holding every entry point, as on the Web
 find_program(TINT tint REQUIRED)
@@ -56,7 +56,7 @@ endforeach()
 add_custom_target(CompileShaders DEPENDS ${SPIRV_FILES})
 add_dependencies(${PROJECT_NAME} CompileShaders)
 
-## Compress the textures of res/textures to assets/textures with the tools of the environment, as glslc and tint, in
+## Compress the textures of res/textures to assets/textures with the tools of the environment, in
 ## the formats that sample on every GPU (tknCreateTexturePtrWithPath of lua/src/tknLuaBinding.c picks one), each where
 ## its tool is found, so a platform's package is built where its tool is:
 ## - <name>.astc, ASTC 4x4, for mobile and Apple GPUs, by astcenc (https://github.com/ARM-software/astc-encoder)

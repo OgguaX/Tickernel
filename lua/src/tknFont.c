@@ -7,18 +7,8 @@
 
 #define TKN_TEXTURE_FORMAT_R8_UNORM 9 // tkn.TKN_TEXTURE_FORMAT_R8_UNORM of tknConstants.lua
 
-TknChar *loadTknChar(TknFont *pTknFont, uint32_t unicode, bool *pHasLoaded)
+bool loadTknChar(TknFont *pTknFont, uint32_t unicode, TknChar *pTknChar)
 {
-    uint32_t index = unicode % pTknFont->tknCharCapacity;
-    *pHasLoaded = true;
-    for (TknChar *pTknChar = pTknFont->tknCharPtrs[index]; NULL != pTknChar; pTknChar = pTknChar->pNext)
-    {
-        if (pTknChar->unicode == unicode)
-        {
-            return pTknChar;
-        }
-    }
-
     // The first font that has it; the last one draws its missing glyph otherwise
     uint32_t fontIndex = 0;
     while (fontIndex < pTknFont->fontCount - 1 && 0 == FT_Get_Char_Index(pTknFont->ftFaces[fontIndex], unicode))
@@ -28,7 +18,7 @@ TknChar *loadTknChar(TknFont *pTknFont, uint32_t unicode, bool *pHasLoaded)
     FT_Face ftFace = pTknFont->ftFaces[fontIndex];
     if (0 != FT_Load_Char(ftFace, unicode, FT_LOAD_DEFAULT))
     {
-        return NULL;
+        return false;
     }
     FT_GlyphSlot glyph = ftFace->glyph;
     if (pTknFont->boldStrengths[fontIndex] > 0 && glyph->outline.n_points > 0)
@@ -37,7 +27,7 @@ TknChar *loadTknChar(TknFont *pTknFont, uint32_t unicode, bool *pHasLoaded)
     }
     if (0 != FT_Render_Glyph(glyph, FT_RENDER_MODE_NORMAL))
     {
-        return NULL;
+        return false;
     }
     FT_Bitmap *ftBitmap = &glyph->bitmap;
 
@@ -50,12 +40,10 @@ TknChar *loadTknChar(TknFont *pTknFont, uint32_t unicode, bool *pHasLoaded)
     if (pTknFont->penY + ftBitmap->rows > pTknFont->atlasLength)
     {
         fprintf(stderr, "Font atlas %ux%u is full, cannot load U+%04X\n", pTknFont->atlasLength, pTknFont->atlasLength, unicode);
-        return NULL;
+        return false;
     }
 
-    TknChar *pTknChar = malloc(sizeof(TknChar));
     *pTknChar = (TknChar){
-        .unicode = unicode,
         .x = pTknFont->penX,
         .y = pTknFont->penY,
         .width = ftBitmap->width,
@@ -63,9 +51,7 @@ TknChar *loadTknChar(TknFont *pTknFont, uint32_t unicode, bool *pHasLoaded)
         .bearingX = glyph->bitmap_left,
         .bearingY = glyph->bitmap_top,
         .advance = (uint32_t)(glyph->advance.x >> 6),
-        .pNext = pTknFont->tknCharPtrs[index],
     };
-    pTknFont->tknCharPtrs[index] = pTknChar;
 
     // A bitmap row is pitch bytes, of which width are texels
     for (uint32_t row = 0; row < ftBitmap->rows; row++)
@@ -89,8 +75,7 @@ TknChar *loadTknChar(TknFont *pTknFont, uint32_t unicode, bool *pHasLoaded)
     {
         pTknFont->maxRowHeight = ftBitmap->rows + 1;
     }
-    *pHasLoaded = false;
-    return pTknChar;
+    return true;
 }
 
 void flushTknFontPtr(TknFont *pTknFont, void *pTknGfx)
@@ -106,14 +91,14 @@ void flushTknFontPtr(TknFont *pTknFont, void *pTknGfx)
     pTknFont->dirtyMaxY = 0;
 }
 
-TknFont *createTknFontPtr(TknFontLibrary *pTknFontLibrary, void *pTknGfx, uint32_t fontPathCount, const char **fontPaths, uint32_t fontSize, uint32_t atlasLength, const FT_Pos *boldStrengths)
+TknFont *createTknFontPtr(FT_Library ftLibrary, void *pTknGfx, uint32_t fontPathCount, const char **fontPaths, uint32_t fontSize, uint32_t atlasLength, const FT_Pos *boldStrengths)
 {
     FT_Face *ftFaces = malloc(sizeof(FT_Face) * fontPathCount);
     int32_t maxAscender = INT32_MIN;
     int32_t minDescender = INT32_MAX;
     for (uint32_t fontIndex = 0; fontIndex < fontPathCount; fontIndex++)
     {
-        if (0 != FT_New_Face(pTknFontLibrary->ftLibrary, fontPaths[fontIndex], 0, &ftFaces[fontIndex]) ||
+        if (0 != FT_New_Face(ftLibrary, fontPaths[fontIndex], 0, &ftFaces[fontIndex]) ||
             0 != FT_Set_Pixel_Sizes(ftFaces[fontIndex], 0, fontSize))
         {
             fprintf(stderr, "Cannot load the font %s\n", fontPaths[fontIndex]);
@@ -133,48 +118,25 @@ TknFont *createTknFontPtr(TknFontLibrary *pTknFontLibrary, void *pTknGfx, uint32
     }
 
     TknFont *pTknFont = malloc(sizeof(TknFont));
-    uint32_t charsPerRow = atlasLength / fontSize;
     *pTknFont = (TknFont){
         .ftFaces = ftFaces,
         .boldStrengths = calloc(fontPathCount, sizeof(FT_Pos)),
         .fontCount = fontPathCount,
-        // About as many buckets as the atlas holds glyphs
-        .tknCharCapacity = charsPerRow * charsPerRow * 3 / 2,
         .atlas = calloc((size_t)atlasLength * atlasLength, 1),
         .pTexture = tknCreateTexturePtr(pTknGfx, TKN_TEXTURE_FORMAT_R8_UNORM, atlasLength, atlasLength),
         .atlasLength = atlasLength,
         .maxAscender = maxAscender,
         .minDescender = minDescender,
-        .pNext = pTknFontLibrary->pTknFont,
     };
-    pTknFont->tknCharPtrs = calloc(pTknFont->tknCharCapacity, sizeof(TknChar *));
     if (NULL != boldStrengths)
     {
         memcpy(pTknFont->boldStrengths, boldStrengths, sizeof(FT_Pos) * fontPathCount);
     }
-    pTknFontLibrary->pTknFont = pTknFont;
     return pTknFont;
 }
 
-void destroyTknFontPtr(TknFontLibrary *pTknFontLibrary, TknFont *pTknFont, void *pTknGfx)
+void destroyTknFontPtr(TknFont *pTknFont, void *pTknGfx)
 {
-    TknFont **ppTknFont = &pTknFontLibrary->pTknFont;
-    while (*ppTknFont != pTknFont)
-    {
-        ppTknFont = &(*ppTknFont)->pNext;
-    }
-    *ppTknFont = pTknFont->pNext;
-
-    for (uint32_t index = 0; index < pTknFont->tknCharCapacity; index++)
-    {
-        TknChar *pTknChar = pTknFont->tknCharPtrs[index];
-        while (NULL != pTknChar)
-        {
-            TknChar *pNext = pTknChar->pNext;
-            free(pTknChar);
-            pTknChar = pNext;
-        }
-    }
     for (uint32_t fontIndex = 0; fontIndex < pTknFont->fontCount; fontIndex++)
     {
         FT_Done_Face(pTknFont->ftFaces[fontIndex]);
@@ -182,25 +144,18 @@ void destroyTknFontPtr(TknFontLibrary *pTknFontLibrary, TknFont *pTknFont, void 
     tknDestroyTexturePtr(pTknGfx, pTknFont->pTexture);
     free(pTknFont->ftFaces);
     free(pTknFont->boldStrengths);
-    free(pTknFont->tknCharPtrs);
     free(pTknFont->atlas);
     free(pTknFont);
 }
 
-TknFontLibrary *createTknFontLibraryPtr(void)
+FT_Library createTknFontLibrary(void)
 {
-    TknFontLibrary *pTknFontLibrary = malloc(sizeof(TknFontLibrary));
-    FT_Init_FreeType(&pTknFontLibrary->ftLibrary);
-    pTknFontLibrary->pTknFont = NULL;
-    return pTknFontLibrary;
+    FT_Library ftLibrary;
+    FT_Init_FreeType(&ftLibrary);
+    return ftLibrary;
 }
 
-void destroyTknFontLibraryPtr(TknFontLibrary *pTknFontLibrary, void *pTknGfx)
+void destroyTknFontLibrary(FT_Library ftLibrary)
 {
-    while (NULL != pTknFontLibrary->pTknFont)
-    {
-        destroyTknFontPtr(pTknFontLibrary, pTknFontLibrary->pTknFont, pTknGfx);
-    }
-    FT_Done_FreeType(pTknFontLibrary->ftLibrary);
-    free(pTknFontLibrary);
+    FT_Done_FreeType(ftLibrary);
 }

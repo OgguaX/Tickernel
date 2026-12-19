@@ -6,7 +6,7 @@ static void tknGetLayoutUsage(VkImageLayout vkImageLayout, VkPipelineStageFlags 
     switch (vkImageLayout)
     {
     case VK_IMAGE_LAYOUT_UNDEFINED:
-        // The swapchain image: its acquire semaphore is waited at the color attachment output stage
+        // A new image, or the acquired swapchain image, whose semaphore is waited at the color attachment output stage
         *pStageFlags = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         *pAccessFlags = 0;
         break;
@@ -35,6 +35,18 @@ static void tknGetLayoutUsage(VkImageLayout vkImageLayout, VkPipelineStageFlags 
     }
 }
 
+// The image's one mip level and one layer
+VkImageSubresourceRange tknGetSubresourceRange(VkImageAspectFlags vkImageAspectFlags)
+{
+    return (VkImageSubresourceRange){
+        .aspectMask = vkImageAspectFlags,
+        .baseMipLevel = 0,
+        .levelCount = 1,
+        .baseArrayLayer = 0,
+        .layerCount = 1,
+    };
+}
+
 // WebGPU tracks texture usage itself; here every layout change goes through this barrier
 void tknTransitionAttachment(VkCommandBuffer vkCommandBuffer, TknAttachment *pTknAttachment, VkImageLayout newLayout)
 {
@@ -53,13 +65,7 @@ void tknTransitionAttachment(VkCommandBuffer vkCommandBuffer, TknAttachment *pTk
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .image = pTknAttachment->vkImage,
-        .subresourceRange = {
-            .aspectMask = pTknAttachment->vkImageAspectFlags,
-            .baseMipLevel = 0,
-            .levelCount = 1,
-            .baseArrayLayer = 0,
-            .layerCount = 1,
-        },
+        .subresourceRange = tknGetSubresourceRange(pTknAttachment->vkImageAspectFlags),
     };
     vkCmdPipelineBarrier(vkCommandBuffer, srcStageFlags, dstStageFlags, 0, 0, NULL, 0, NULL, 1, &vkImageMemoryBarrier);
     pTknAttachment->vkImageLayout = newLayout;
@@ -96,19 +102,12 @@ static void tknCreateImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExtent
     tknAssertVkResult(vkAllocateMemory(pGfx->vkDevice, &vkMemoryAllocateInfo, NULL, &pTknAttachment->vkDeviceMemory));
     tknAssertVkResult(vkBindImageMemory(pGfx->vkDevice, pTknAttachment->vkImage, pTknAttachment->vkDeviceMemory, 0));
 
-    VkImageSubresourceRange subresourceRange = {
-        .aspectMask = pTknAttachment->vkImageAspectFlags,
-        .baseMipLevel = 0,
-        .levelCount = 1,
-        .baseArrayLayer = 0,
-        .layerCount = 1,
-    };
     VkImageViewCreateInfo vkImageViewCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = pTknAttachment->vkImage,
         .viewType = VK_IMAGE_VIEW_TYPE_2D,
         .format = pTknAttachment->vkFormat,
-        .subresourceRange = subresourceRange,
+        .subresourceRange = tknGetSubresourceRange(pTknAttachment->vkImageAspectFlags),
     };
     tknAssertVkResult(vkCreateImageView(pGfx->vkDevice, &vkImageViewCreateInfo, NULL, &pTknAttachment->vkImageView));
     pTknAttachment->vkImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -120,13 +119,7 @@ void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExt
 {
     bool isDepth = VK_IMAGE_ASPECT_COLOR_BIT != pTknAttachment->vkImageAspectFlags; // Or stencil
     tknCreateImage(pGfx, pTknAttachment, vkExtent, (isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-    VkImageSubresourceRange subresourceRange = {
-        .aspectMask = pTknAttachment->vkImageAspectFlags,
-        .baseMipLevel = 0,
-        .levelCount = 1,
-        .baseArrayLayer = 0,
-        .layerCount = 1,
-    };
+    VkImageSubresourceRange subresourceRange = tknGetSubresourceRange(pTknAttachment->vkImageAspectFlags);
     VkCommandBuffer vkCommandBuffer = tknGetUploadCommandBuffer(pGfx);
     tknTransitionAttachment(vkCommandBuffer, pTknAttachment, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     if (isDepth)
@@ -198,10 +191,10 @@ void *tknCreateAttachmentPtr(void *pTknGfx, uint32_t textureFormat)
     return pTknAttachment;
 }
 
-// The bind groups that sample it sample the empty attachment from then on
+// As WebGPU's, a bind group that samples it must not be used any more: it is destroyed first
 static void tknDestroyAttachment(TknGfx *pGfx, TknAttachment *pTknAttachment)
 {
-    tknUnbindResource(pGfx, &pTknAttachment->bindGroupPtrHashSet, pTknAttachment, &pGfx->emptyAttachment);
+    tknAssert(0 == pTknAttachment->bindGroupPtrHashSet.count, "Attachment destroyed before the %u bind groups that sample it", pTknAttachment->bindGroupPtrHashSet.count);
     tknDestroyHashSet(pTknAttachment->bindGroupPtrHashSet);
     tknDestroyAttachmentImage(pGfx, pTknAttachment);
     tknFree(pTknAttachment);
@@ -323,8 +316,7 @@ void tknDestroyTexturePtr(void *pTknGfx, void *pTexture)
     tknDestroyAttachment(pGfx, (TknAttachment *)pTexture);
 }
 
-// As writeBuffer (tknWriteBuffer): a submitted frame may still sample the texture, so it is waited for first, and the
-// texels are seen by the work submitted after this call
+// As writeBuffer (tknWriteBuffer): the texels are seen by the work submitted after this call
 void tknUpdateTexturePtr(void *pTknGfx, void *pTexture, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void *data, uint32_t size)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
@@ -335,6 +327,5 @@ void tknUpdateTexturePtr(void *pTknGfx, void *pTexture, uint32_t x, uint32_t y, 
     {
         return;
     }
-    tknWaitForFrame(pGfx);
     tknWriteTexture(pGfx, pTknAttachment, x, y, width, height, data, size);
 }

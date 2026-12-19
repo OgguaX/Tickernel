@@ -93,7 +93,8 @@ void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntry
     VkDescriptorSetLayout vkDescriptorSetLayouts[TKN_MAX_BIND_GROUP_COUNT];
     for (uint32_t layoutIndex = 0; layoutIndex < bindGroupLayoutCount; layoutIndex++)
     {
-        vkDescriptorSetLayouts[layoutIndex] = ((TknBindGroupLayout *)bindGroupLayoutPtrs[layoutIndex])->vkDescriptorSetLayout;
+        pTknPipeline->bindGroupLayoutPtrs[layoutIndex] = (TknBindGroupLayout *)bindGroupLayoutPtrs[layoutIndex];
+        vkDescriptorSetLayouts[layoutIndex] = pTknPipeline->bindGroupLayoutPtrs[layoutIndex]->vkDescriptorSetLayout;
     }
     VkPipelineLayoutCreateInfo vkPipelineLayoutCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,

@@ -339,7 +339,7 @@ function ui.setup(pTknGfx, assetsPath, pSwapchainAttachment)
 
     imageNode.setup(assetsPath)
     ui.fitModeType = imageNode.fitModeType
-    textNode.setup(pTknGfx, assetsPath)
+    textNode.setup(assetsPath)
     ui.previousMouseState = input.inputState.idle
 
     local fullOrientation = {

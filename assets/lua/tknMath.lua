@@ -52,41 +52,31 @@ function tknMath.clamp(v, min, max)
     end
 end
 
-function tknMath.cross(a, b)
-    return {a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1]}
+-- The view from eye to the origin, z up, into out
+function tknMath.lookAtOrigin(eyeX, eyeY, eyeZ, out)
+    local eyeLength = math.sqrt(eyeX * eyeX + eyeY * eyeY + eyeZ * eyeZ)
+    local backX, backY, backZ = eyeX / eyeLength, eyeY / eyeLength, eyeZ / eyeLength
+    -- z x back, normalized
+    local rightLength = math.sqrt(backX * backX + backY * backY)
+    local rightX, rightY = -backY / rightLength, backX / rightLength
+    -- back x right
+    local upX, upY, upZ = -backZ * rightY, backZ * rightX, backX * rightY - backY * rightX
+    out[1], out[2], out[3], out[4] = rightX, upX, backX, 0
+    out[5], out[6], out[7], out[8] = rightY, upY, backY, 0
+    out[9], out[10], out[11], out[12] = 0, upZ, backZ, 0
+    out[13] = -(rightX * eyeX + rightY * eyeY)
+    out[14] = -(upX * eyeX + upY * eyeY + upZ * eyeZ)
+    out[15] = -(backX * eyeX + backY * eyeY + backZ * eyeZ)
+    out[16] = 1
 end
 
-function tknMath.normalize(v)
-    local length = math.sqrt(v[1] * v[1] + v[2] * v[2] + v[3] * v[3])
-    return {v[1] / length, v[2] / length, v[3] / length}
-end
-
-function tknMath.dot(a, b)
-    return a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
-end
-
--- The view from eye to the origin, z up
-function tknMath.lookAtOrigin(eye)
-    local back = tknMath.normalize(eye)
-    local right = tknMath.normalize(tknMath.cross({0, 0, 1}, back))
-    local up = tknMath.cross(back, right)
-    return {
-        right[1], up[1], back[1], 0,
-        right[2], up[2], back[2], 0,
-        right[3], up[3], back[3], 0,
-        -tknMath.dot(right, eye), -tknMath.dot(up, eye), -tknMath.dot(back, eye), 1,
-    }
-end
-
--- WebGPU's perspective projection, depth from 0 at near to 1 at far
-function tknMath.perspective(fovY, aspect, near, far)
+-- WebGPU's perspective projection, depth from 0 at near to 1 at far, into out
+function tknMath.perspective(fovY, aspect, near, far, out)
     local f = 1 / math.tan(fovY / 2)
-    return {
-        f / aspect, 0, 0, 0,
-        0, f, 0, 0,
-        0, 0, far / (near - far), -1,
-        0, 0, near * far / (near - far), 0,
-    }
+    out[1], out[2], out[3], out[4] = f / aspect, 0, 0, 0
+    out[5], out[6], out[7], out[8] = 0, f, 0, 0
+    out[9], out[10], out[11], out[12] = 0, 0, far / (near - far), -1
+    out[13], out[14], out[15], out[16] = 0, 0, near * far / (near - far), 0
 end
 
 return tknMath

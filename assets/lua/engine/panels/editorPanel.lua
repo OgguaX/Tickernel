@@ -16,7 +16,7 @@ function editorPanel.create(pTknGfx, editorRootNode)
         offset = 0,
     }, tknWidgetConfig.defaultTransform, tknWidgetConfig.color.semiDarker, false, false)
 
-    local closeLastPanel = function(widget)
+    local closeLastPanel = function()
         if panel.uiInspectorPanel then
             uiInspectorPanel.destroy(pTknGfx, panel.uiInspectorPanel)
             panel.uiInspectorPanel = nil
@@ -29,39 +29,22 @@ function editorPanel.create(pTknGfx, editorRootNode)
 
     local dropdownItems = {{
         name = "\xef\x98\x99 Game",
-        onSelect = function(widget)
-            print("Add Game Inspector selected")
-            closeLastPanel(widget)
+        onSelect = function()
+            closeLastPanel()
         end,
     }, {
         name = "\xef\x85\x88 Debug",
-        onSelect = function(widget)
-            print("Add Debug Inspector selected")
-            closeLastPanel(widget)
+        onSelect = function()
+            closeLastPanel()
             panel.debugInspectorPanel = luaInspectorPanel.create(pTknGfx, panel.contentNode, 1)
-
         end,
     }, {
         name = "\xef\x8b\x86 UI Inspector",
-        onSelect = function(widget)
-            closeLastPanel(widget)
+        onSelect = function()
+            closeLastPanel()
             panel.uiInspectorPanel = uiInspectorPanel.create(pTknGfx, panel.contentNode, 1)
         end,
-    } -- {
-    --     name = "\xee\xb5\x95 Asset Browser",
-    --     onSelect = function(widget)
-    --         print("Add Asset Browser selected")
-    --         closeLastPanel(widget)
-    --     end,
-    -- },
-    -- {
-    --     name = "\xef\x87\xb9 Console",
-    --     onSelect = function(widget)
-    --         print("Add Console selected")
-    --         closeLastPanel(widget)
-    --     end,
-    -- }
-    }
+    }}
 
     panel.topBarDropdownWidget = tknDropdownWidget.add(pTknGfx, "editorPanelDropdownWidget", panel.topBarBackgroundNode, 1, {
         type = ui.layoutType.anchored,

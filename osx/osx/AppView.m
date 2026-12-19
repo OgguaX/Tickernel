@@ -47,12 +47,6 @@ static const struct {
                         resourcePath:resourcePath
                          pMetalLayer:(__bridge void *)self.layer];
     self.startTime = CACurrentMediaTime();
-
-    [[NSNotificationCenter defaultCenter]
-        addObserver:self
-           selector:@selector(windowWillClose:)
-               name:NSWindowWillCloseNotification
-             object:nil];
     return self;
 }
 
@@ -215,16 +209,6 @@ static const struct {
 
 // Commands such as deleteBackward: are keys Lua reads itself
 - (void)doCommandBySelector:(SEL)selector {
-}
-
-#pragma mark - Window
-
-- (void)windowWillClose:(NSNotification *)notification {
-    if (notification.object != self.window) {
-        return;
-    }
-    self.paused = YES;
-    [self.pEngineBinding teardownEngine];
 }
 
 @end

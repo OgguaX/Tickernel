@@ -4,7 +4,7 @@ local uiDefault = require("atlas.uiDefault")
 local colorPreset = require("ui.colorPreset")
 local tknWidgetConfig = {}
 
-function tknWidgetConfig.setup(pTknGfx, assetsPath)
+function tknWidgetConfig.setup(pTknGfx)
     -- Color presets
     tknWidgetConfig.color = {
         darker = colorPreset.darker,
@@ -38,7 +38,7 @@ function tknWidgetConfig.setup(pTknGfx, assetsPath)
         end
     end
 
-    uiDefault.load(pTknGfx, assetsPath)
+    uiDefault.load(pTknGfx)
 
     -- Rounded square sprite preset (use small radius variant)
     tknWidgetConfig.roundedImage, tknWidgetConfig.roundedImageFitMode, tknWidgetConfig.roundedImageUv, tknWidgetConfig.roundedCornerRadius = uiDefault.getSprite(uiDefault.cornerRadiusPreset.small)

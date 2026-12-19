@@ -38,7 +38,7 @@ VkCommandBuffer tknGetUploadCommandBuffer(TknGfx *pGfx)
 
 // Ends the uploads: what they wrote is seen by the vertex input and the shaders of the work submitted after them. The
 // textures they wrote are in the sampled layout already (tknTransitionAttachment).
-void tknEndUploads(TknGfx *pGfx)
+static void tknEndUploads(TknGfx *pGfx)
 {
     VkMemoryBarrier vkMemoryBarrier = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -54,7 +54,7 @@ void tknEndUploads(TknGfx *pGfx)
 
 // Submits the uploads recorded and waits for them: before what they use is destroyed, and when no frame will submit
 // them first. The staging buffer is free again then.
-void tknFlushUploads(TknGfx *pGfx)
+static void tknFlushUploads(TknGfx *pGfx)
 {
     if (!pGfx->uploadRecording)
     {
@@ -241,6 +241,7 @@ static void tknCreateSwapchain(TknGfx *pGfx, uint32_t width, uint32_t height)
 {
     VkSurfaceCapabilitiesKHR vkSurfaceCapabilities;
     tknAssertVkResult(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pGfx->vkPhysicalDevice, pGfx->vkSurface, &vkSurfaceCapabilities));
+    pGfx->requestedExtent = (VkExtent2D){width, height};
     pGfx->vkExtent.width = tknClamp(width, vkSurfaceCapabilities.minImageExtent.width, vkSurfaceCapabilities.maxImageExtent.width);
     pGfx->vkExtent.height = tknClamp(height, vkSurfaceCapabilities.minImageExtent.height, vkSurfaceCapabilities.maxImageExtent.height);
     uint32_t minImageCount = vkSurfaceCapabilities.minImageCount + 1;
@@ -278,13 +279,7 @@ static void tknCreateSwapchain(TknGfx *pGfx, uint32_t width, uint32_t height)
             .image = pGfx->swapchainImages[swapchainImageIndex],
             .viewType = VK_IMAGE_VIEW_TYPE_2D,
             .format = pGfx->swapchainAttachment.vkFormat,
-            .subresourceRange = {
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                .baseMipLevel = 0,
-                .levelCount = 1,
-                .baseArrayLayer = 0,
-                .layerCount = 1,
-            },
+            .subresourceRange = tknGetSubresourceRange(VK_IMAGE_ASPECT_COLOR_BIT),
         };
         tknAssertVkResult(vkCreateImageView(pGfx->vkDevice, &vkImageViewCreateInfo, NULL, &pGfx->swapchainImageViews[swapchainImageIndex]));
         VkSemaphoreCreateInfo vkSemaphoreCreateInfo = {
@@ -376,7 +371,7 @@ void *tknCreateGfxPtr(void *pPlatformContext)
     };
     tknAssertVkResult(vkAllocateCommandBuffers(pGfx->vkDevice, &vkCommandBufferAllocateInfo, &pGfx->vkCommandBuffer));
     tknAssertVkResult(vkAllocateCommandBuffers(pGfx->vkDevice, &vkCommandBufferAllocateInfo, &pGfx->uploadVkCommandBuffer));
-    pGfx->retiredBufferArray = tknCreateDynamicArray(sizeof(TknRetiredBuffer), 8);
+    pGfx->retiredBufferArray = tknCreateDynamicArray(sizeof(TknBuffer), 8);
 
     VkSemaphoreCreateInfo vkSemaphoreCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
@@ -391,12 +386,6 @@ void *tknCreateGfxPtr(void *pPlatformContext)
     tknCreateSwapchain(pGfx, pVulkanPlatformContext->width, pVulkanPlatformContext->height);
 
     pGfx->attachmentPtrHashSet = tknCreateHashSet();
-    pGfx->pEmptyUniformBuffer = tknCreateUniformBuffer(pGfx, NULL, TKN_MAX_UNIFORM_BINDING_SIZE);
-    pGfx->emptyAttachment.vkFormat = VK_FORMAT_R8G8B8A8_UNORM;
-    pGfx->emptyAttachment.vkImageAspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
-    pGfx->emptyAttachment.bindGroupPtrHashSet = tknCreateHashSet();
-    tknCreateAttachmentImage(pGfx, &pGfx->emptyAttachment, (VkExtent2D){1, 1});
-    pGfx->pEmptySampler = tknCreateSampler(pGfx, VK_FILTER_NEAREST, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
     return pGfx;
 }
 
@@ -407,10 +396,6 @@ void tknDestroyGfxPtr(void *pTknGfx)
     tknDestroyRetiredBuffers(pGfx);
     tknDestroyDynamicArray(pGfx->retiredBufferArray);
     tknDestroyBuffer(pGfx, &pGfx->stagingBuffer);
-    tknDestroyUniformBuffer(pGfx, pGfx->pEmptyUniformBuffer);
-    tknDestroySampler(pGfx, pGfx->pEmptySampler);
-    tknDestroyHashSet(pGfx->emptyAttachment.bindGroupPtrHashSet);
-    tknDestroyAttachmentImage(pGfx, &pGfx->emptyAttachment);
     tknDestroyHashSet(pGfx->attachmentPtrHashSet);
     tknDestroySwapchain(pGfx);
     vkDestroySemaphore(pGfx->vkDevice, pGfx->imageAvailableSemaphore, NULL);
@@ -428,7 +413,8 @@ void tknBeginFramePtr(void *pTknGfx, uint32_t width, uint32_t height)
     tknWaitForGpu(pGfx);
     pGfx->stagingOffset = 0;
     tknDestroyRetiredBuffers(pGfx);
-    if (pGfx->swapchainOutOfDate || width != pGfx->vkExtent.width || height != pGfx->vkExtent.height)
+    // Against the size asked for: one the surface clamps differently would recreate the swapchain every frame
+    if (pGfx->swapchainOutOfDate || width != pGfx->requestedExtent.width || height != pGfx->requestedExtent.height)
     {
         tknResize(pGfx, width, height);
     }

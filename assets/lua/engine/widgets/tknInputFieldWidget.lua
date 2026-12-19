@@ -54,6 +54,7 @@ function tknInputFieldWidget.add(pTknGfx, name, parent, index, horizontal, verti
         input.imeEnabled = focused
         if focused then
             tknInputFieldWidget.focusedWidget = widget
+            widget.focusText = widget.text -- What Escape restores
             widget.cursorPos = #widget.text
             widget.focusFrame = nil
         elseif tknInputFieldWidget.focusedWidget == widget then
@@ -161,8 +162,14 @@ function tknInputFieldWidget.update(frameCount)
         return
     end
 
-    -- Handle escape: cancel and unfocus
+    -- Handle escape: cancel the edit, back to the text at the focus, and unfocus
     if input.getKeyState(input.keyCode.escape) == input.inputState.up then
+        if widget.text ~= widget.focusText then
+            widget.text = widget.focusText
+            if widget.onValueChange then
+                widget.onValueChange(widget, widget.text)
+            end
+        end
         tknInputFieldWidget.setFocused(widget, false)
         return
     end

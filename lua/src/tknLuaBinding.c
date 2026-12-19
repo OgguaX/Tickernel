@@ -658,14 +658,14 @@ static int luaSetPipelinePtr(lua_State *pLuaState)
 // ───────────── Fonts ─────────────
 static int luaCreateFontLibraryPtr(lua_State *pLuaState)
 {
-    lua_pushlightuserdata(pLuaState, createTknFontLibraryPtr());
+    lua_pushlightuserdata(pLuaState, createTknFontLibrary());
     return 1;
 }
 
-// tkn.tknDestroyFontLibraryPtr(pFontLibrary, pTknGfx): destroys its fonts too
+// tkn.tknDestroyFontLibraryPtr(pFontLibrary): after its fonts
 static int luaDestroyFontLibraryPtr(lua_State *pLuaState)
 {
-    destroyTknFontLibraryPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
+    destroyTknFontLibrary(lua_touserdata(pLuaState, 1));
     return 0;
 }
 
@@ -705,41 +705,38 @@ static int luaCreateFontPtr(lua_State *pLuaState)
     return 4;
 }
 
-// tkn.tknDestroyFontPtr(pFontLibrary, pFont, pTknGfx)
+// tkn.tknDestroyFontPtr(pFont, pTknGfx)
 static int luaDestroyFontPtr(lua_State *pLuaState)
 {
-    destroyTknFontPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), lua_touserdata(pLuaState, 3));
+    destroyTknFontPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
     return 0;
 }
 
-// tkn.tknFlushFontPtr(pFont, pTknGfx): uploads the glyphs loaded since the last flush
+// tkn.tknFlushFontPtr(pFont, pTknGfx): uploads the glyphs loaded since the last flush, if any
 static int luaFlushFontPtr(lua_State *pLuaState)
 {
     flushTknFontPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
     return 0;
 }
 
-// tkn.tknLoadChar(pFont, unicode) -> pChar, hasLoaded, x, y, width, height, bearingX, bearingY, advance, or nil if no
-//     font renders it: hasLoaded false means it is new, to be flushed
+// tkn.tknLoadChar(pFont, unicode) -> x, y, width, height, bearingX, bearingY, advance, or nil if no font renders it:
+//     renders it into the atlas, to be flushed, each time it is called
 static int luaLoadChar(lua_State *pLuaState)
 {
-    bool hasLoaded;
-    TknChar *pTknChar = loadTknChar(lua_touserdata(pLuaState, 1), (uint32_t)luaL_checkinteger(pLuaState, 2), &hasLoaded);
-    if (NULL == pTknChar)
+    TknChar tknChar;
+    if (!loadTknChar(lua_touserdata(pLuaState, 1), (uint32_t)luaL_checkinteger(pLuaState, 2), &tknChar))
     {
         lua_pushnil(pLuaState);
         return 1;
     }
-    lua_pushlightuserdata(pLuaState, pTknChar);
-    lua_pushboolean(pLuaState, hasLoaded);
-    lua_pushinteger(pLuaState, pTknChar->x);
-    lua_pushinteger(pLuaState, pTknChar->y);
-    lua_pushinteger(pLuaState, pTknChar->width);
-    lua_pushinteger(pLuaState, pTknChar->height);
-    lua_pushinteger(pLuaState, pTknChar->bearingX);
-    lua_pushinteger(pLuaState, pTknChar->bearingY);
-    lua_pushinteger(pLuaState, pTknChar->advance);
-    return 9;
+    lua_pushinteger(pLuaState, tknChar.x);
+    lua_pushinteger(pLuaState, tknChar.y);
+    lua_pushinteger(pLuaState, tknChar.width);
+    lua_pushinteger(pLuaState, tknChar.height);
+    lua_pushinteger(pLuaState, tknChar.bearingX);
+    lua_pushinteger(pLuaState, tknChar.bearingY);
+    lua_pushinteger(pLuaState, tknChar.advance);
+    return 7;
 }
 
 static int luaSetStencilReferencePtr(lua_State *pLuaState)

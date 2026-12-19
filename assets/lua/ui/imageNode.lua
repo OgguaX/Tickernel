@@ -49,8 +49,6 @@ function imageNode.unloadImage(pTknGfx, image)
     tkn.tknDestroyTexturePtr(pTknGfx, image.pTexture)
     image.pBindGroup = nil
     image.pTexture = nil
-    image.width = 0
-    image.height = 0
     image.path = nil
 end
 
@@ -83,7 +81,6 @@ function imageNode.teardownNode(pTknGfx, node)
     node.pInstance = nil
     node.mask = nil
     node.fitMode = nil
-    node.color = colorPreset.white
     node.alphaThreshold = nil
 end
 

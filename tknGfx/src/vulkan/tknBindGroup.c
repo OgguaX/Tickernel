@@ -57,11 +57,6 @@ void *tknCreateBindGroupLayoutPtr(void *pTknGfx, uint32_t shaderCount, void *con
             }
         }
     }
-    for (uint32_t entryIndex = 0; entryIndex < entryCount; entryIndex++)
-    {
-        tknAssert(minBindingSizes[entryIndex] <= TKN_MAX_UNIFORM_BINDING_SIZE, "Binding %u of group %u reads %u bytes, more than %u",
-                  bindings[entryIndex], group, minBindingSizes[entryIndex], TKN_MAX_UNIFORM_BINDING_SIZE);
-    }
     TknBindGroupLayout *pTknBindGroupLayout = tknMalloc(sizeof(TknBindGroupLayout));
     pTknBindGroupLayout->entryCount = entryCount;
     pTknBindGroupLayout->bindings = tknMalloc(sizeof(uint32_t) * entryCount);
@@ -105,9 +100,9 @@ void tknDestroyBindGroupLayoutPtr(void *pTknGfx, void *pBindGroupLayout)
 void tknWriteBindGroup(TknGfx *pGfx, TknBindGroup *pTknBindGroup)
 {
     uint32_t entryCount = pTknBindGroup->entryCount;
-    VkWriteDescriptorSet *vkWriteDescriptorSets = tknMalloc(sizeof(VkWriteDescriptorSet) * entryCount);
-    VkDescriptorBufferInfo *vkDescriptorBufferInfos = tknMalloc(sizeof(VkDescriptorBufferInfo) * entryCount);
-    VkDescriptorImageInfo *vkDescriptorImageInfos = tknMalloc(sizeof(VkDescriptorImageInfo) * entryCount);
+    VkWriteDescriptorSet vkWriteDescriptorSets[TKN_MAX_BINDING_COUNT];
+    VkDescriptorBufferInfo vkDescriptorBufferInfos[TKN_MAX_BINDING_COUNT];
+    VkDescriptorImageInfo vkDescriptorImageInfos[TKN_MAX_BINDING_COUNT];
     for (uint32_t entryIndex = 0; entryIndex < entryCount; entryIndex++)
     {
         vkWriteDescriptorSets[entryIndex] = (VkWriteDescriptorSet){
@@ -120,11 +115,11 @@ void tknWriteBindGroup(TknGfx *pGfx, TknBindGroup *pTknBindGroup)
         };
         if (VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER == pTknBindGroup->vkDescriptorTypes[entryIndex])
         {
-            TknUniformBuffer *pTknUniformBuffer = (TknUniformBuffer *)pTknBindGroup->resourcePtrs[entryIndex];
+            TknBuffer *pTknBuffer = &((TknUniformBuffer *)pTknBindGroup->resourcePtrs[entryIndex])->buffer;
             vkDescriptorBufferInfos[entryIndex] = (VkDescriptorBufferInfo){
-                .buffer = pTknUniformBuffer->vkBuffer,
+                .buffer = pTknBuffer->vkBuffer,
                 .offset = 0,
-                .range = pTknUniformBuffer->size,
+                .range = pTknBuffer->capacity,
             };
             vkWriteDescriptorSets[entryIndex].pBufferInfo = &vkDescriptorBufferInfos[entryIndex];
         }
@@ -148,74 +143,40 @@ void tknWriteBindGroup(TknGfx *pGfx, TknBindGroup *pTknBindGroup)
         }
     }
     vkUpdateDescriptorSets(pGfx->vkDevice, entryCount, vkWriteDescriptorSets, 0, NULL);
-    tknFree(vkWriteDescriptorSets);
-    tknFree(vkDescriptorBufferInfos);
-    tknFree(vkDescriptorImageInfos);
-}
-
-// The set of the bind groups that use the resource of the entry
-static TknHashSet *tknGetBindGroupPtrHashSet(TknBindGroup *pTknBindGroup, uint32_t entryIndex)
-{
-    void *pResource = pTknBindGroup->resourcePtrs[entryIndex];
-    if (VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER == pTknBindGroup->vkDescriptorTypes[entryIndex])
-    {
-        return &((TknUniformBuffer *)pResource)->bindGroupPtrHashSet;
-    }
-    if (VK_DESCRIPTOR_TYPE_SAMPLER == pTknBindGroup->vkDescriptorTypes[entryIndex])
-    {
-        return &((TknSampler *)pResource)->bindGroupPtrHashSet;
-    }
-    return &((TknAttachment *)pResource)->bindGroupPtrHashSet;
-}
-
-// Rebinds every entry of the bind groups that use pResource to pEmptyResource, for pResource to be destroyed
-void tknUnbindResource(TknGfx *pGfx, TknHashSet *pBindGroupPtrHashSet, void *pResource, void *pEmptyResource)
-{
-    for (uint32_t nodeIndex = 0; nodeIndex < pBindGroupPtrHashSet->capacity; nodeIndex++)
-    {
-        for (TknListNode *pNode = pBindGroupPtrHashSet->nodePtrs[nodeIndex]; NULL != pNode; pNode = pNode->pNextNode)
-        {
-            TknBindGroup *pTknBindGroup = (TknBindGroup *)pNode->pointer;
-            for (uint32_t entryIndex = 0; entryIndex < pTknBindGroup->entryCount; entryIndex++)
-            {
-                if (pResource == pTknBindGroup->resourcePtrs[entryIndex])
-                {
-                    pTknBindGroup->resourcePtrs[entryIndex] = pEmptyResource;
-                    tknAddToHashSet(tknGetBindGroupPtrHashSet(pTknBindGroup, entryIndex), pTknBindGroup);
-                }
-            }
-            tknWriteBindGroup(pGfx, pTknBindGroup);
-        }
-    }
 }
 
 void *tknCreateBindGroupPtr(void *pTknGfx, void *pBindGroupLayout, uint32_t entryCount, const uint32_t *bindings, void *const *resourcePtrs)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknBindGroupLayout *pTknBindGroupLayout = (TknBindGroupLayout *)pBindGroupLayout;
+    tknAssert(entryCount == pTknBindGroupLayout->entryCount, "Bind group of %u entries, its layout has %u", entryCount, pTknBindGroupLayout->entryCount);
     TknBindGroup *pTknBindGroup = tknMalloc(sizeof(TknBindGroup));
     pTknBindGroup->entryCount = entryCount;
     pTknBindGroup->bindings = tknMalloc(sizeof(uint32_t) * entryCount);
     pTknBindGroup->vkDescriptorTypes = tknMalloc(sizeof(VkDescriptorType) * entryCount);
     pTknBindGroup->resourcePtrs = tknMalloc(sizeof(void *) * entryCount);
     // One descriptor per entry; the pool adds up the sizes of entries of the same type
-    VkDescriptorPoolSize *vkDescriptorPoolSizes = tknMalloc(sizeof(VkDescriptorPoolSize) * entryCount);
+    VkDescriptorPoolSize vkDescriptorPoolSizes[TKN_MAX_BINDING_COUNT];
     for (uint32_t entryIndex = 0; entryIndex < entryCount; entryIndex++)
     {
         uint32_t layoutEntryIndex = 0;
-        while (pTknBindGroupLayout->bindings[layoutEntryIndex] != bindings[entryIndex])
+        while (layoutEntryIndex < pTknBindGroupLayout->entryCount && pTknBindGroupLayout->bindings[layoutEntryIndex] != bindings[entryIndex])
         {
             layoutEntryIndex++;
         }
+        tknAssert(layoutEntryIndex < pTknBindGroupLayout->entryCount, "Binding %u is not in the layout", bindings[entryIndex]);
         pTknBindGroup->bindings[entryIndex] = bindings[entryIndex];
         pTknBindGroup->vkDescriptorTypes[entryIndex] = pTknBindGroupLayout->vkDescriptorTypes[layoutEntryIndex];
         pTknBindGroup->resourcePtrs[entryIndex] = resourcePtrs[entryIndex];
-        tknAddToHashSet(tknGetBindGroupPtrHashSet(pTknBindGroup, entryIndex), pTknBindGroup);
-        if (VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER == pTknBindGroup->vkDescriptorTypes[entryIndex])
+        if (VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE == pTknBindGroup->vkDescriptorTypes[entryIndex])
         {
-            uint32_t size = ((TknUniformBuffer *)resourcePtrs[entryIndex])->size;
+            tknAddToHashSet(&((TknAttachment *)resourcePtrs[entryIndex])->bindGroupPtrHashSet, pTknBindGroup);
+        }
+        else if (VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER == pTknBindGroup->vkDescriptorTypes[entryIndex])
+        {
+            VkDeviceSize size = ((TknUniformBuffer *)resourcePtrs[entryIndex])->buffer.capacity;
             tknAssert(size >= pTknBindGroupLayout->minBindingSizes[layoutEntryIndex], "Uniform buffer of %u bytes at binding %u, the shaders read %u",
-                      size, bindings[entryIndex], pTknBindGroupLayout->minBindingSizes[layoutEntryIndex]);
+                      (uint32_t)size, bindings[entryIndex], pTknBindGroupLayout->minBindingSizes[layoutEntryIndex]);
         }
         vkDescriptorPoolSizes[entryIndex] = (VkDescriptorPoolSize){
             .type = pTknBindGroup->vkDescriptorTypes[entryIndex],
@@ -229,7 +190,6 @@ void *tknCreateBindGroupPtr(void *pTknGfx, void *pBindGroupLayout, uint32_t entr
         .pPoolSizes = vkDescriptorPoolSizes,
     };
     tknAssertVkResult(vkCreateDescriptorPool(pGfx->vkDevice, &vkDescriptorPoolCreateInfo, NULL, &pTknBindGroup->vkDescriptorPool));
-    tknFree(vkDescriptorPoolSizes);
     VkDescriptorSetAllocateInfo vkDescriptorSetAllocateInfo = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
         .descriptorPool = pTknBindGroup->vkDescriptorPool,
@@ -248,7 +208,10 @@ void tknDestroyBindGroupPtr(void *pTknGfx, void *pBindGroup)
     tknWaitForFrame(pGfx);
     for (uint32_t entryIndex = 0; entryIndex < pTknBindGroup->entryCount; entryIndex++)
     {
-        tknRemoveFromHashSet(tknGetBindGroupPtrHashSet(pTknBindGroup, entryIndex), pTknBindGroup);
+        if (VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE == pTknBindGroup->vkDescriptorTypes[entryIndex])
+        {
+            tknRemoveFromHashSet(&((TknAttachment *)pTknBindGroup->resourcePtrs[entryIndex])->bindGroupPtrHashSet, pTknBindGroup);
+        }
     }
     vkDestroyDescriptorPool(pGfx->vkDevice, pTknBindGroup->vkDescriptorPool, NULL);
     tknFree(pTknBindGroup->bindings);

@@ -1,11 +1,10 @@
 -- A node that draws text, as Tickernel main's textNode.lua: lines broken at "\n" and where they overflow the rect,
 -- aligned in it, of glyphs a font (tknFont.c) renders into its atlas as they are first used.
 local tkn = require("tkn")
-local colorPreset = require("ui.colorPreset")
 local uiRenderPass = require("ui.uiRenderPass")
 local textNode = {}
 
-function textNode.setup(pTknGfx, assetsPath)
+function textNode.setup(assetsPath)
     textNode.pFontLibrary = tkn.tknCreateFontLibraryPtr()
     textNode.pathToFont = {}
     textNode.assetsPath = assetsPath
@@ -15,7 +14,7 @@ function textNode.teardown(pTknGfx)
     for _, font in pairs(textNode.pathToFont) do
         textNode.unloadFont(pTknGfx, font)
     end
-    tkn.tknDestroyFontLibraryPtr(textNode.pFontLibrary, pTknGfx)
+    tkn.tknDestroyFontLibraryPtr(textNode.pFontLibrary)
     textNode.pFontLibrary = nil
     textNode.pathToFont = nil
     textNode.assetsPath = nil
@@ -24,15 +23,12 @@ end
 -- Uploads the glyphs the nodes loaded
 function textNode.update(pTknGfx)
     for _, font in pairs(textNode.pathToFont) do
-        if font.dirty then
-            tkn.tknFlushFontPtr(font.pFont, pTknGfx)
-            font.dirty = false
-        end
+        tkn.tknFlushFontPtr(font.pFont, pTknGfx)
     end
 end
 
 -- relativePath is one path or a list of them: a glyph comes from the first font that has it. glyphs holds the glyphs
--- loaded by code, false for one no font renders; dirty says the atlas has glyphs to upload.
+-- loaded by code, false for one no font renders.
 function textNode.loadFont(pTknGfx, relativePath, fontSize, atlasLength, boldStrengths)
     local fontPaths = {}
     for index, path in ipairs(type(relativePath) == "table" and relativePath or {relativePath}) do
@@ -46,7 +42,6 @@ function textNode.loadFont(pTknGfx, relativePath, fontSize, atlasLength, boldStr
             fontSize = fontSize,
             atlasLength = atlasLength,
             glyphs = {},
-            dirty = false,
         }
         font.pFont, font.pTexture, font.maxAscender, font.minDescender = tkn.tknCreateFontPtr(textNode.pFontLibrary, pTknGfx, fontPaths, fontSize, atlasLength, boldStrengths)
         font.pBindGroup = uiRenderPass.createBindGroupPtr(pTknGfx, font.pTexture)
@@ -58,7 +53,7 @@ end
 function textNode.unloadFont(pTknGfx, font)
     textNode.pathToFont[font.path] = nil
     tkn.tknDestroyBindGroupPtr(pTknGfx, font.pBindGroup)
-    tkn.tknDestroyFontPtr(textNode.pFontLibrary, font.pFont, pTknGfx)
+    tkn.tknDestroyFontPtr(font.pFont, pTknGfx)
 end
 
 function textNode.setupNode(pTknGfx, textContent, font, size, color, alphaThreshold, horizontalAlign, verticalAlign, bold, pVertexFormat, pInstanceFormat, node)
@@ -83,12 +78,6 @@ function textNode.teardownNode(pTknGfx, node)
     node.pMesh = nil
     node.pInstance = nil
     node.font = nil
-    node.text = ""
-    node.size = 0
-    node.color = colorPreset.white
-    node.horizontalAlign = 0
-    node.verticalAlign = 0
-    node.bold = false
     node.type = nil
     node.textDirty = nil
 end
@@ -101,18 +90,14 @@ function textNode.setTextContent(node, textContent)
     node.textDirty = true
 end
 
--- The glyph of code, nil if no font renders it. A glyph keeps its place in the atlas: a new one only makes the font
--- dirty, to be flushed.
+-- The glyph of code, nil if no font renders it: loaded into the atlas once, where it keeps its place
 local function getGlyph(font, code)
     local glyph = font.glyphs[code]
     if glyph == nil then
-        local pChar, hasLoaded, x, y, width, height, bearingX, bearingY, advance = tkn.tknLoadChar(font.pFont, code)
-        if pChar == nil then
+        local x, y, width, height, bearingX, bearingY, advance = tkn.tknLoadChar(font.pFont, code)
+        if x == nil then
             glyph = false
         else
-            if not hasLoaded then
-                font.dirty = true
-            end
             glyph = {
                 x = x,
                 y = y,

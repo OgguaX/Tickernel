@@ -44,8 +44,11 @@ function main.start(pTknGfx, assetsPath)
     ui.createPipelines(pTknGfx, main.pGlobalBindGroupLayout, main.pEmptyBindGroupLayout)
 
     main.pVoxelInstance = tkn.tknCreateInstancePtr(pTknGfx, deferredRenderPass.pVoxelInstanceFormat, tknVoxel.readTvoxInstances(assetsPath .. "/models/mushroom.tvox"))
+    main.voxelInstancePtrs = {main.pVoxelInstance}
+    -- Written every frame: the tables are made once
+    main.globalUniform = {view = {}, projection = {}, time = 0}
 
-    tknWidgetConfig.setup(pTknGfx, assetsPath)
+    tknWidgetConfig.setup(pTknGfx)
     main.gameRootNode = ui.addNode(pTknGfx, ui.rootNode, 1, "TickernelEngine", tknWidgetConfig.fullRelativeOrientation, tknWidgetConfig.fullRelativeOrientation, tknWidgetConfig.defaultTransform)
     main.editorRootNode = ui.addNode(pTknGfx, ui.rootNode, 2, "Editor", tknWidgetConfig.fullRelativeOrientation, tknWidgetConfig.fullRelativeOrientation, tknWidgetConfig.defaultTransform)
     main.editorPanel = editorPanel.create(pTknGfx, main.editorRootNode)
@@ -54,17 +57,17 @@ end
 
 function main.update(pTknGfx, time, width, height)
     local angle = time * 0.5
-    tkn.tknUpdateUniformBufferPtr(pTknGfx, main.pGlobalUniformBuffer, {
-        view = tknMath.lookAtOrigin({30 * math.cos(angle), 30 * math.sin(angle), 15}),
-        projection = tknMath.perspective(math.rad(45), width / height, 1, 200),
-        time = time,
-    })
+    local globalUniform = main.globalUniform
+    tknMath.lookAtOrigin(30 * math.cos(angle), 30 * math.sin(angle), 15, globalUniform.view)
+    tknMath.perspective(math.rad(45), width / height, 1, 200, globalUniform.projection)
+    globalUniform.time = time
+    tkn.tknUpdateUniformBufferPtr(pTknGfx, main.pGlobalUniformBuffer, globalUniform)
     main.frameCount = main.frameCount + 1
     -- Before ui.update, which lays out the text it typed this frame
     tknInputFieldWidget.update(main.frameCount)
     ui.update(pTknGfx, width, height)
     tknScrollViewWidget.update()
-    deferredRenderPass.record(pTknGfx, main.pGlobalBindGroup, main.pEmptyBindGroup, {main.pVoxelInstance})
+    deferredRenderPass.record(pTknGfx, main.pGlobalBindGroup, main.pEmptyBindGroup, main.voxelInstancePtrs)
     ui.record(pTknGfx, main.pGlobalBindGroup, main.pEmptyBindGroup)
 end
 

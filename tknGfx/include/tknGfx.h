@@ -1,6 +1,5 @@
 #pragma once
 #include <stdbool.h>
-#include <stddef.h>
 #include <stdint.h>
 
 void *tknCreateGfxPtr(void *pPlatformContext);
@@ -52,6 +51,7 @@ void tknDestroyShaderPtr(void *pTknGfx, void *pShader);
 void *tknCreateBindGroupLayoutPtr(void *pTknGfx, uint32_t shaderCount, void *const *shaderPtrs, uint32_t group);
 void tknDestroyBindGroupLayoutPtr(void *pTknGfx, void *pBindGroupLayout);
 
+// As WebGPU's, a bind group must not be used once a resource it binds is destroyed: it is destroyed before them
 void *tknCreateBindGroupPtr(void *pTknGfx, void *pBindGroupLayout, uint32_t entryCount, const uint32_t *bindings, void *const *resourcePtrs);
 void tknDestroyBindGroupPtr(void *pTknGfx, void *pBindGroup);
 

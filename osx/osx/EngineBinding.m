@@ -29,6 +29,10 @@ debugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
               const VkDebugUtilsMessengerCallbackDataEXT *pCallbackData,
               void *pUserData) {
     NSLog(@"[Vulkan Validation] %s", pCallbackData->pMessage);
+    // An error aborts, as a WebGPU validation error does on the Web (tknGfx.js)
+    if (messageSeverity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
+        abort();
+    }
     return VK_FALSE;
 }
 #endif

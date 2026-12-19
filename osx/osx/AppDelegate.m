@@ -19,7 +19,10 @@
     [self.window makeFirstResponder:self.appView];
 }
 
+// Quitting and closing the window (the last one) both end here: the engine is torn down once
 - (void)applicationWillTerminate:(NSNotification *)aNotification {
+    self.appView.paused = YES;
+    [self.appView.pEngineBinding teardownEngine];
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:
