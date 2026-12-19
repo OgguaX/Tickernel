@@ -1,7 +1,7 @@
 #include "tknGfxInternal.h"
 
 // loadOps and storeOps are VkAttachmentLoadOp and VkAttachmentStoreOp values
-void tknBeginRenderPassPtr(void *pTknGfx, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, const uint32_t *colorLoadOps, const uint32_t *colorStoreOps, const float *clearColors, void *pDepthAttachment, uint32_t depthLoadOp, uint32_t depthStoreOp, float depthClearValue)
+void tknBeginRenderPassPtr(void *pTknGfx, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, const uint32_t *colorLoadOps, const uint32_t *colorStoreOps, const float *clearColors, void *pDepthStencilAttachment, uint32_t depthLoadOp, uint32_t depthStoreOp, float depthClearValue, uint32_t stencilLoadOp, uint32_t stencilStoreOp, uint32_t stencilClearValue)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     VkCommandBuffer vkCommandBuffer = pGfx->vkCommandBuffer;
@@ -26,22 +26,36 @@ void tknBeginRenderPassPtr(void *pTknGfx, uint32_t colorAttachmentCount, void *c
     }
     pGfx->renderPassColorAttachmentCount = colorAttachmentCount;
 
-    TknAttachment *pTknDepthAttachment = (TknAttachment *)pDepthAttachment;
+    // Dynamic rendering takes the depth and the stencil of one image as two attachments. A stencil8 attachment made of a
+    // depth-stencil format (tknCreateAttachmentPtr) has a depth nobody reads: it is neither loaded nor stored.
+    TknAttachment *pTknDepthStencilAttachment = (TknAttachment *)pDepthStencilAttachment;
+    VkImageAspectFlags aspectFlags = NULL == pTknDepthStencilAttachment ? 0 : pTknDepthStencilAttachment->vkImageAspectFlags;
     VkRenderingAttachmentInfoKHR depthAttachmentInfo;
-    if (NULL != pTknDepthAttachment)
+    VkRenderingAttachmentInfoKHR stencilAttachmentInfo;
+    if (NULL != pTknDepthStencilAttachment)
     {
-        tknTransitionAttachment(vkCommandBuffer, pTknDepthAttachment, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        tknTransitionAttachment(vkCommandBuffer, pTknDepthStencilAttachment, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        bool hasDepth = VK_FORMAT_D32_SFLOAT == pTknDepthStencilAttachment->vkFormat;
         depthAttachmentInfo = (VkRenderingAttachmentInfoKHR){
             .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
-            .imageView = pTknDepthAttachment->vkImageView,
+            .imageView = pTknDepthStencilAttachment->vkImageView,
             .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
             .resolveMode = VK_RESOLVE_MODE_NONE,
-            .loadOp = (VkAttachmentLoadOp)depthLoadOp,
-            .storeOp = (VkAttachmentStoreOp)depthStoreOp,
+            .loadOp = hasDepth ? (VkAttachmentLoadOp)depthLoadOp : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .storeOp = hasDepth ? (VkAttachmentStoreOp)depthStoreOp : VK_ATTACHMENT_STORE_OP_DONT_CARE,
             .clearValue.depthStencil.depth = depthClearValue,
         };
+        stencilAttachmentInfo = (VkRenderingAttachmentInfoKHR){
+            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
+            .imageView = pTknDepthStencilAttachment->vkImageView,
+            .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            .resolveMode = VK_RESOLVE_MODE_NONE,
+            .loadOp = (VkAttachmentLoadOp)stencilLoadOp,
+            .storeOp = (VkAttachmentStoreOp)stencilStoreOp,
+            .clearValue.depthStencil.stencil = stencilClearValue,
+        };
     }
-    pGfx->pRenderPassDepthAttachment = pTknDepthAttachment;
+    pGfx->pRenderPassDepthStencilAttachment = pTknDepthStencilAttachment;
 
     VkRenderingInfoKHR vkRenderingInfo = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_INFO_KHR,
@@ -52,7 +66,8 @@ void tknBeginRenderPassPtr(void *pTknGfx, uint32_t colorAttachmentCount, void *c
         .layerCount = 1,
         .colorAttachmentCount = colorAttachmentCount,
         .pColorAttachments = colorAttachmentInfos,
-        .pDepthAttachment = NULL == pTknDepthAttachment ? NULL : &depthAttachmentInfo,
+        .pDepthAttachment = (aspectFlags & VK_IMAGE_ASPECT_DEPTH_BIT) ? &depthAttachmentInfo : NULL,
+        .pStencilAttachment = (aspectFlags & VK_IMAGE_ASPECT_STENCIL_BIT) ? &stencilAttachmentInfo : NULL,
     };
     pGfx->vkCmdBeginRenderingKHR(vkCommandBuffer, &vkRenderingInfo);
 
@@ -72,10 +87,12 @@ void tknBeginRenderPassPtr(void *pTknGfx, uint32_t colorAttachmentCount, void *c
         .extent = pGfx->vkExtent,
     };
     vkCmdSetScissor(vkCommandBuffer, 0, 1, &scissor);
+    vkCmdSetStencilReference(vkCommandBuffer, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
 
     // In WebGPU the pipeline and the bind groups are set per render pass
     pGfx->pTknPipeline = NULL;
     memset(pGfx->bindGroupPtrs, 0, sizeof(pGfx->bindGroupPtrs));
+    pGfx->boundVkPipelineLayout = VK_NULL_HANDLE;
 }
 
 // Any later render pass may sample an attachment, so it goes back to the sampled layout. The swapchain cannot be sampled:
@@ -93,9 +110,9 @@ void tknEndRenderPassPtr(void *pTknGfx)
             tknTransitionAttachment(vkCommandBuffer, pTknAttachment, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
     }
-    if (NULL != pGfx->pRenderPassDepthAttachment)
+    if (NULL != pGfx->pRenderPassDepthStencilAttachment)
     {
-        tknTransitionAttachment(vkCommandBuffer, pGfx->pRenderPassDepthAttachment, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        tknTransitionAttachment(vkCommandBuffer, pGfx->pRenderPassDepthStencilAttachment, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
 }
 
@@ -106,22 +123,43 @@ void tknSetPipelinePtr(void *pTknGfx, void *pPipeline)
     vkCmdBindPipeline(pGfx->vkCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pGfx->pTknPipeline->vkPipeline);
 }
 
+void tknSetStencilReferencePtr(void *pTknGfx, uint32_t reference)
+{
+    TknGfx *pGfx = (TknGfx *)pTknGfx;
+    vkCmdSetStencilReference(pGfx->vkCommandBuffer, VK_STENCIL_FACE_FRONT_AND_BACK, reference);
+}
+
 // WebGPU allows a bind group to be set before the pipeline, so it is bound at the next draw, with that pipeline's layout
 void tknSetBindGroupPtr(void *pTknGfx, uint32_t groupIndex, void *pBindGroup)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     tknAssert(groupIndex < TKN_MAX_BIND_GROUP_COUNT, "Bind group index %u, at most %u", groupIndex, TKN_MAX_BIND_GROUP_COUNT - 1);
-    pGfx->bindGroupPtrs[groupIndex] = (TknBindGroup *)pBindGroup;
+    if (pGfx->bindGroupPtrs[groupIndex] != pBindGroup)
+    {
+        pGfx->bindGroupPtrs[groupIndex] = (TknBindGroup *)pBindGroup;
+        pGfx->dirtyBindGroupMask |= 1u << groupIndex;
+    }
 }
 
+// Binds the groups set since the last draw, as Dawn: all of them once the pipeline's layout differs from the one they
+// were bound with
 static void tknBindBindGroups(TknGfx *pGfx)
 {
     TknPipeline *pTknPipeline = pGfx->pTknPipeline;
+    if (pGfx->boundVkPipelineLayout != pTknPipeline->vkPipelineLayout)
+    {
+        pGfx->boundVkPipelineLayout = pTknPipeline->vkPipelineLayout;
+        pGfx->dirtyBindGroupMask = ~0u;
+    }
     for (uint32_t groupIndex = 0; groupIndex < pTknPipeline->bindGroupLayoutCount; groupIndex++)
     {
-        vkCmdBindDescriptorSets(pGfx->vkCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pTknPipeline->vkPipelineLayout,
-                                groupIndex, 1, &pGfx->bindGroupPtrs[groupIndex]->vkDescriptorSet, 0, NULL);
+        if (pGfx->dirtyBindGroupMask & (1u << groupIndex))
+        {
+            vkCmdBindDescriptorSets(pGfx->vkCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pTknPipeline->vkPipelineLayout,
+                                    groupIndex, 1, &pGfx->bindGroupPtrs[groupIndex]->vkDescriptorSet, 0, NULL);
+        }
     }
+    pGfx->dirtyBindGroupMask = 0;
 }
 
 void tknDrawPtr(void *pTknGfx, uint32_t vertexCount, uint32_t instanceCount)

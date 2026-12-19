@@ -13,10 +13,15 @@ void *tknGetSwapchainAttachmentPtr(void *pTknGfx);
 void *tknCreateAttachmentPtr(void *pTknGfx, uint32_t textureFormat);
 void tknDestroyAttachmentPtr(void *pTknGfx, void *pAttachment);
 
-// A texture of width x height texels, sampled as an attachment is but of its own size, zeroed until written
+// Whether the GPU samples textures of the format: the compressed ones are WebGPU's optional features, BC7 those of
+// desktop GPUs (texture-compression-bc), ASTC those of mobile ones (texture-compression-astc); Apple's have both
+bool tknIsTextureFormatSupported(void *pTknGfx, uint32_t textureFormat);
+// A texture of width x height texels, sampled as an attachment is but of its own size, zeroed until written. The texels
+// of a compressed format come in blocks of 4 x 4, so width and height are multiples of 4.
 void *tknCreateTexturePtr(void *pTknGfx, uint32_t textureFormat, uint32_t width, uint32_t height);
 void tknDestroyTexturePtr(void *pTknGfx, void *pTexture);
-// WebGPU's writeTexture: the size bytes of data are the texels of the width x height rectangle at x, y, row by row
+// WebGPU's writeTexture: the size bytes of data are the texels of the width x height rectangle at x, y, row by row; of a
+// compressed format, the rectangle is of whole blocks and data its blocks, row by row
 void tknUpdateTexturePtr(void *pTknGfx, void *pTexture, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void *data, uint32_t size);
 
 // magFilter and minFilter are TKN_FILTER_*, addressModeU and addressModeV TKN_ADDRESS_MODE_*; textures have no mipmaps
@@ -66,15 +71,20 @@ void tknUpdateInstancePtr(void *pTknGfx, void *pInstance, uint32_t instanceCount
 // format has no fields. Every @location input of the vertex entry point must be one of them.
 // Target formats are taken from the attachments. Color attachment i blends if blendEnableds[i], as WebGPU's GPUBlendState
 // blends[6 * i] to blends[6 * i + 5]: the color's operation (TKN_BLEND_OPERATION_*), source and destination factors
-// (TKN_BLEND_FACTOR_*), then the alpha's. pDepthAttachment NULL disables depth testing; the depth parameters are then ignored.
-void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntryPoint, const char *fragmentEntryPoint, void *pVertexFormat, void *pInstanceFormat, uint32_t bindGroupLayoutCount, void *const *bindGroupLayoutPtrs, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, const bool *blendEnableds, const uint32_t *blends, uint32_t cullMode, void *pDepthAttachment, bool depthWriteEnabled, uint32_t depthCompareFunction);
+// (TKN_BLEND_FACTOR_*), then the alpha's. pDepthStencilAttachment NULL disables depth and stencil testing; the depth
+// parameters are ignored without a depth format, the stencil ones without a stencil format. The stencil test compares the
+// reference (tknSetStencilReferencePtr) to the stored value with stencilCompareFunction, a fragment that passes it (and
+// the depth test) applies stencilPassOperation (TKN_STENCIL_OPERATION_*) to it, as WebGPU's front and back faces alike.
+void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntryPoint, const char *fragmentEntryPoint, void *pVertexFormat, void *pInstanceFormat, uint32_t bindGroupLayoutCount, void *const *bindGroupLayoutPtrs, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, const bool *blendEnableds, const uint32_t *blends, uint32_t cullMode, void *pDepthStencilAttachment, bool depthWriteEnabled, uint32_t depthCompareFunction, uint32_t stencilCompareFunction, uint32_t stencilPassOperation);
 void tknDestroyPipelinePtr(void *pTknGfx, void *pPipeline);
 
 // Color attachment i is described by element i of every array; clearColors holds r, g, b, a per attachment.
-// pDepthAttachment NULL means no depth attachment; the depth parameters are then ignored.
-void tknBeginRenderPassPtr(void *pTknGfx, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, const uint32_t *colorLoadOps, const uint32_t *colorStoreOps, const float *clearColors, void *pDepthAttachment, uint32_t depthLoadOp, uint32_t depthStoreOp, float depthClearValue);
+// pDepthStencilAttachment NULL means no depth-stencil attachment; the depth parameters are ignored without a depth format,
+// the stencil ones without a stencil format. The stencil reference starts at 0, as WebGPU's.
+void tknBeginRenderPassPtr(void *pTknGfx, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, const uint32_t *colorLoadOps, const uint32_t *colorStoreOps, const float *clearColors, void *pDepthStencilAttachment, uint32_t depthLoadOp, uint32_t depthStoreOp, float depthClearValue, uint32_t stencilLoadOp, uint32_t stencilStoreOp, uint32_t stencilClearValue);
 void tknEndRenderPassPtr(void *pTknGfx);
 void tknSetPipelinePtr(void *pTknGfx, void *pPipeline);
+void tknSetStencilReferencePtr(void *pTknGfx, uint32_t reference);
 void tknSetBindGroupPtr(void *pTknGfx, uint32_t groupIndex, void *pBindGroup);
 // Draws without a vertex buffer, for a vertex entry point with no inputs
 void tknDrawPtr(void *pTknGfx, uint32_t vertexCount, uint32_t instanceCount);

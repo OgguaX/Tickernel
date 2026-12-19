@@ -5,7 +5,6 @@ void *tknCreateMeshPtr(void *pTknGfx, void *pVertexFormat, uint32_t vertexCount,
 {
     TknMesh *pTknMesh = tknCalloc(1, sizeof(TknMesh));
     pTknMesh->pTknFormat = (TknFormat *)pVertexFormat;
-    tknAddToHashSet(&pTknMesh->pTknFormat->referencePtrHashSet, pTknMesh);
     pTknMesh->vkIndexType = (VkIndexType)indexFormat;
     tknUpdateMeshPtr(pTknGfx, pTknMesh, vertexCount, vertices, indexCount, indices);
     return pTknMesh;
@@ -16,7 +15,6 @@ void tknDestroyMeshPtr(void *pTknGfx, void *pMesh)
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknMesh *pTknMesh = (TknMesh *)pMesh;
     tknWaitForFrame(pGfx);
-    tknRemoveFromHashSet(&pTknMesh->pTknFormat->referencePtrHashSet, pTknMesh);
     tknDestroyBuffer(pGfx, &pTknMesh->vertexBuffer);
     tknDestroyBuffer(pGfx, &pTknMesh->indexBuffer);
     tknFree(pTknMesh);

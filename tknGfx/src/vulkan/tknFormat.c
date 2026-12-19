@@ -7,31 +7,28 @@ void *tknCreateFormatPtr(void *pTknGfx, uint32_t fieldCount, const uint32_t *typ
     pTknFormat->fieldCount = fieldCount;
     pTknFormat->types = tknMalloc(sizeof(VkFormat) * fieldCount);
     pTknFormat->counts = tknMalloc(sizeof(uint32_t) * fieldCount);
-    pTknFormat->valueCount = 0;
+    uint32_t valueCount = 0;
     for (uint32_t fieldIndex = 0; fieldIndex < fieldCount; fieldIndex++)
     {
         VkFormat type = (VkFormat)types[fieldIndex];
         tknAssert(VK_FORMAT_R32_UINT == type || VK_FORMAT_R32_SINT == type || VK_FORMAT_R32_SFLOAT == type, "Field %u has no type %u", fieldIndex, types[fieldIndex]);
         pTknFormat->types[fieldIndex] = type;
         pTknFormat->counts[fieldIndex] = counts[fieldIndex];
-        pTknFormat->valueCount += counts[fieldIndex];
+        valueCount += counts[fieldIndex];
     }
-    pTknFormat->stride = (uint32_t)sizeof(uint32_t) * pTknFormat->valueCount;
-    pTknFormat->referencePtrHashSet = tknCreateHashSet();
+    pTknFormat->stride = (uint32_t)sizeof(uint32_t) * valueCount;
     return pTknFormat;
 }
 
 void tknDestroyFormatPtr(void *pTknGfx, void *pFormat)
 {
     TknFormat *pTknFormat = (TknFormat *)pFormat;
-    tknAssert(0 == pTknFormat->referencePtrHashSet.count, "Format destroyed with %u meshes, instances or uniform buffers made with it", pTknFormat->referencePtrHashSet.count);
-    tknDestroyHashSet(pTknFormat->referencePtrHashSet);
     tknFree(pTknFormat->types);
     tknFree(pTknFormat->counts);
     tknFree(pTknFormat);
 }
 
-// The bytes of elementCount elements of the format, from their values; freed with tknFree
+// Writes the bytes of elementCount elements of the format, from their values, to pData
 void tknPackElements(TknFormat *pTknFormat, uint32_t elementCount, const double *values, void *pData)
 {
     uint32_t *data = pData;

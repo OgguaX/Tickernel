@@ -2,9 +2,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <vulkan/vulkan.h>
 #include <spirv_reflect.h>
 #include "tknGfx.h"
-#include "tknGfxVulkan.h"
+
+// pPlatformContext of tknCreateGfxPtr, only read during that call. The host declares it alike: tknGfx.h declares no
+// platform's types. The host creates the instance (Vulkan 1.2 or later) and the surface, and destroys them after
+// tknDestroyGfxPtr; width and height are the drawable size until the first tknBeginFramePtr.
+typedef struct TknVulkanPlatformContext
+{
+    VkInstance vkInstance;
+    VkSurfaceKHR vkSurface;
+    uint32_t width;
+    uint32_t height;
+} TknVulkanPlatformContext;
 
 // WebGPU's maxColorAttachments, maxBindGroups, maxBindingsPerBindGroup (as far as tknGfx goes) and maxVertexAttributes
 #define TKN_MAX_COLOR_ATTACHMENT_COUNT 8
@@ -54,9 +65,7 @@ typedef struct TknFormat
     uint32_t fieldCount;
     VkFormat *types;
     uint32_t *counts;
-    uint32_t valueCount; // Of an element: the sum of the counts
-    uint32_t stride; // The size of an element
-    TknHashSet referencePtrHashSet; // The meshes, instances and uniform buffers made with it, which it must outlive
+    uint32_t stride; // The size of an element: 4 bytes a value
 } TknFormat;
 
 typedef struct TknUniformBuffer
@@ -141,8 +150,10 @@ typedef struct TknGfx
     VkInstance vkInstance;
     VkSurfaceKHR vkSurface;
     VkPhysicalDevice vkPhysicalDevice;
+    VkPhysicalDeviceMemoryProperties vkPhysicalDeviceMemoryProperties;
     uint32_t queueFamilyIndex; // Graphics and present
     VkDevice vkDevice;
+    VkPhysicalDeviceFeatures vkPhysicalDeviceFeatures; // Those enabled: the texture compressions the GPU has
     VkQueue vkQueue;
     // VK_KHR_dynamic_rendering entry points: MoltenVK devices are Vulkan 1.2, where it is still an extension
     PFN_vkCmdBeginRenderingKHR vkCmdBeginRenderingKHR;
@@ -170,13 +181,16 @@ typedef struct TknGfx
     TknAttachment emptyAttachment;
     TknSampler *pEmptySampler;
     TknRetiredBuffer *pFirstRetiredBuffer;
+    TknBuffer stagingBuffer; // Host-visible: what is written to a device-local buffer or a texture goes through it
 
     // State of the render pass being recorded
     uint32_t renderPassColorAttachmentCount;
     TknAttachment *renderPassColorAttachmentPtrs[TKN_MAX_COLOR_ATTACHMENT_COUNT];
-    TknAttachment *pRenderPassDepthAttachment;
+    TknAttachment *pRenderPassDepthStencilAttachment;
     TknPipeline *pTknPipeline;
     TknBindGroup *bindGroupPtrs[TKN_MAX_BIND_GROUP_COUNT];
+    VkPipelineLayout boundVkPipelineLayout; // The layout the bind groups were last bound with
+    uint32_t dirtyBindGroupMask; // The groups to bind at the next draw: set since, or the layout changed
 } TknGfx;
 
 void tknAssert(bool condition, const char *format, ...);
@@ -195,6 +209,7 @@ void tknCreateBuffer(TknGfx *pGfx, VkDeviceSize size, VkBufferUsageFlags vkBuffe
 void tknGrowBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBufferUsageFlags, bool hostVisible, VkDeviceSize size);
 void tknWriteBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBufferUsageFlags, const void *data, VkDeviceSize size);
 void tknDestroyBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer);
+void *tknGetStagingData(TknGfx *pGfx, VkDeviceSize size);
 void tknDestroyRetiredBuffers(TknGfx *pGfx);
 // WebGPU frees a destroyed object once the GPU is done with it: this waits for the submitted frame
 void tknWaitForFrame(TknGfx *pGfx);

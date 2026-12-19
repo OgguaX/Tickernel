@@ -60,21 +60,24 @@ void tknWriteBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBu
         tknGrowBuffer(pGfx, pTknBuffer, vkBufferUsageFlags, false, size);
     }
     tknWaitForFrame(pGfx);
-    VkBuffer stagingVkBuffer;
-    VkDeviceMemory stagingVkDeviceMemory;
-    tknCreateBuffer(pGfx, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &stagingVkBuffer, &stagingVkDeviceMemory);
-    void *pMappedData;
-    tknAssertVkResult(vkMapMemory(pGfx->vkDevice, stagingVkDeviceMemory, 0, size, 0, &pMappedData));
-    memcpy(pMappedData, data, (size_t)size);
-    vkUnmapMemory(pGfx->vkDevice, stagingVkDeviceMemory);
+    memcpy(tknGetStagingData(pGfx, size), data, (size_t)size);
     VkCommandBuffer vkCommandBuffer = tknBeginSingleTimeCommands(pGfx);
     VkBufferCopy vkBufferCopy = {
         .size = size,
     };
-    vkCmdCopyBuffer(vkCommandBuffer, stagingVkBuffer, pTknBuffer->vkBuffer, 1, &vkBufferCopy);
+    vkCmdCopyBuffer(vkCommandBuffer, pGfx->stagingBuffer.vkBuffer, pTknBuffer->vkBuffer, 1, &vkBufferCopy);
     tknEndSingleTimeCommands(pGfx, vkCommandBuffer);
-    vkDestroyBuffer(pGfx->vkDevice, stagingVkBuffer, NULL);
-    vkFreeMemory(pGfx->vkDevice, stagingVkDeviceMemory, NULL);
+}
+
+// The staging buffer's mapped memory, grown to at least size bytes. Each copy from it is waited for
+// (tknEndSingleTimeCommands), so it is free again once the copy is recorded and submitted.
+void *tknGetStagingData(TknGfx *pGfx, VkDeviceSize size)
+{
+    if (size > pGfx->stagingBuffer.capacity)
+    {
+        tknGrowBuffer(pGfx, &pGfx->stagingBuffer, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, size);
+    }
+    return pGfx->stagingBuffer.pMappedData;
 }
 
 // No submitted frame may use the buffer any more

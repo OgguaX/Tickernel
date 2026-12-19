@@ -1,11 +1,15 @@
 -- Entry script, driven by lua/src/tknLua.c: start / update / stop. As Tickernel main's tknEngine.lua it owns what every
 -- pass shares (the global uniform buffer, the empty bind group) and the scene: the voxel model mushroom.tvox, the camera
--- circling it, drawn by deferredRenderPass, then uiRenderPass over it.
+-- circling it, drawn by deferredRenderPass, then the UI over it: a root for the game's and one for the editor's panels.
 local tkn = require("tkn")
 local tknMath = require("tknMath")
 local tknVoxel = require("tknVoxel")
 local deferredRenderPass = require("deferredRenderer.deferredRenderPass")
-local uiRenderPass = require("ui.uiRenderPass")
+local ui = require("ui.ui")
+local tknWidgetConfig = require("engine.widgets.tknWidgetConfig")
+local tknScrollViewWidget = require("engine.widgets.tknScrollViewWidget")
+local tknInputFieldWidget = require("engine.widgets.tknInputFieldWidget")
+local editorPanel = require("engine.panels.editorPanel")
 
 local main = {}
 
@@ -25,10 +29,10 @@ function main.start(pTknGfx, assetsPath)
     main.pGlobalUniformBuffer = tkn.tknCreateUniformBufferPtr(pTknGfx, main.pGlobalFormat)
 
     deferredRenderPass.setup(pTknGfx, assetsPath, pSwapchainAttachment)
-    uiRenderPass.setup(pTknGfx, assetsPath, pSwapchainAttachment)
+    ui.setup(pTknGfx, assetsPath, pSwapchainAttachment)
     -- Bind group layouts are reflected from the shaders: the global one from those of every pass, as every pipeline shares it
     local shaderPtrs = {}
-    for _, pass in ipairs({deferredRenderPass, uiRenderPass}) do
+    for _, pass in ipairs({deferredRenderPass, ui}) do
         table.move(pass.shaderPtrs, 1, #pass.shaderPtrs, #shaderPtrs + 1, shaderPtrs)
     end
     main.pGlobalBindGroupLayout = tkn.tknCreateBindGroupLayoutPtr(pTknGfx, shaderPtrs, tkn.GLOBAL_GROUP)
@@ -37,9 +41,15 @@ function main.start(pTknGfx, assetsPath)
         pResource = main.pGlobalUniformBuffer,
     }})
     deferredRenderPass.createPipelines(pTknGfx, main.pGlobalBindGroupLayout, main.pEmptyBindGroupLayout)
-    uiRenderPass.createPipelines(pTknGfx, main.pGlobalBindGroupLayout, main.pEmptyBindGroupLayout)
+    ui.createPipelines(pTknGfx, main.pGlobalBindGroupLayout, main.pEmptyBindGroupLayout)
 
     main.pVoxelInstance = tkn.tknCreateInstancePtr(pTknGfx, deferredRenderPass.pVoxelInstanceFormat, tknVoxel.readTvoxInstances(assetsPath .. "/models/mushroom.tvox"))
+
+    tknWidgetConfig.setup(pTknGfx, assetsPath)
+    main.gameRootNode = ui.addNode(pTknGfx, ui.rootNode, 1, "TickernelEngine", tknWidgetConfig.fullRelativeOrientation, tknWidgetConfig.fullRelativeOrientation, tknWidgetConfig.defaultTransform)
+    main.editorRootNode = ui.addNode(pTknGfx, ui.rootNode, 2, "Editor", tknWidgetConfig.fullRelativeOrientation, tknWidgetConfig.fullRelativeOrientation, tknWidgetConfig.defaultTransform)
+    main.editorPanel = editorPanel.create(pTknGfx, main.editorRootNode)
+    main.frameCount = 0
 end
 
 function main.update(pTknGfx, time, width, height)
@@ -49,13 +59,22 @@ function main.update(pTknGfx, time, width, height)
         projection = tknMath.perspective(math.rad(45), width / height, 1, 200),
         time = time,
     })
+    main.frameCount = main.frameCount + 1
+    -- Before ui.update, which lays out the text it typed this frame
+    tknInputFieldWidget.update(main.frameCount)
+    ui.update(pTknGfx, width, height)
+    tknScrollViewWidget.update()
     deferredRenderPass.record(pTknGfx, main.pGlobalBindGroup, main.pEmptyBindGroup, {main.pVoxelInstance})
-    uiRenderPass.record(pTknGfx, main.pGlobalBindGroup, main.pEmptyBindGroup)
+    ui.record(pTknGfx, main.pGlobalBindGroup, main.pEmptyBindGroup)
 end
 
 function main.stop(pTknGfx)
+    editorPanel.destroy(pTknGfx, main.editorPanel)
+    ui.removeNode(pTknGfx, main.editorRootNode)
+    ui.removeNode(pTknGfx, main.gameRootNode)
+    tknWidgetConfig.teardown(pTknGfx)
     tkn.tknDestroyInstancePtr(pTknGfx, main.pVoxelInstance)
-    uiRenderPass.teardown(pTknGfx)
+    ui.teardown(pTknGfx)
     deferredRenderPass.teardown(pTknGfx)
     tkn.tknDestroyBindGroupPtr(pTknGfx, main.pGlobalBindGroup)
     tkn.tknDestroyBindGroupLayoutPtr(pTknGfx, main.pGlobalBindGroupLayout)

@@ -10,6 +10,48 @@ function tknMath.rgbaToAbgr(rgba)
     return (a << 24) | (b << 16) | (g << 8) | r
 end
 
+-- The product of two colors, channel by channel, 0xFF being 1
+function tknMath.multiplyColors(c1, c2)
+    local a1 = (c1 >> 24) & 0xFF
+    local r1 = (c1 >> 16) & 0xFF
+    local g1 = (c1 >> 8) & 0xFF
+    local b1 = c1 & 0xFF
+    local a2 = (c2 >> 24) & 0xFF
+    local r2 = (c2 >> 16) & 0xFF
+    local g2 = (c2 >> 8) & 0xFF
+    local b2 = c2 & 0xFF
+    local a = (a1 * a2) // 255
+    local r = (r1 * r2) // 255
+    local g = (g1 * g2) // 255
+    local b = (b1 * b2) // 255
+    return (a << 24) | (r << 16) | (g << 8) | b
+end
+
+-- As Tickernel main's, which the UI's transforms are made with: a * b of a and b read row by row
+function tknMath.multiplyMatrix3x3(a, b)
+    return {
+        a[1] * b[1] + a[2] * b[4] + a[3] * b[7],
+        a[1] * b[2] + a[2] * b[5] + a[3] * b[8],
+        a[1] * b[3] + a[2] * b[6] + a[3] * b[9],
+        a[4] * b[1] + a[5] * b[4] + a[6] * b[7],
+        a[4] * b[2] + a[5] * b[5] + a[6] * b[8],
+        a[4] * b[3] + a[5] * b[6] + a[6] * b[9],
+        a[7] * b[1] + a[8] * b[4] + a[9] * b[7],
+        a[7] * b[2] + a[8] * b[5] + a[9] * b[8],
+        a[7] * b[3] + a[8] * b[6] + a[9] * b[9],
+    }
+end
+
+function tknMath.clamp(v, min, max)
+    if v < min then
+        return min
+    elseif v > max then
+        return max
+    else
+        return v
+    end
+end
+
 function tknMath.cross(a, b)
     return {a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1]}
 end

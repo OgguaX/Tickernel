@@ -6,7 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # One header (include/tknGfx.h), one implementation per platform:
 #   Web (Emscripten): src/web, JavaScript on top of the browser's WebGPU API; tknWgslReflect.js reflects the WGSL
 #   Native: src/vulkan, C on top of Vulkan, with SPIRV-Reflect (../spirv_reflect) compiled in to reflect the SPIR-V;
-#   the host passes a TknVulkanPlatformContext (src/vulkan/include/tknGfxVulkan.h)
+#   the host passes a TknVulkanPlatformContext (src/vulkan/tknGfxInternal.h), which it declares alike
 if(EMSCRIPTEN)
     # No C: the library is the JavaScript the link takes in
     add_library(${PROJECT_NAME} INTERFACE)
@@ -22,5 +22,5 @@ else()
     file(GLOB SOURCE_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan/*.c)
     add_library(${PROJECT_NAME} STATIC ${SOURCE_FILES} ${SPIRV_REFLECT_DIR}/spirv_reflect.c)
     target_link_libraries(${PROJECT_NAME} PUBLIC Vulkan::Vulkan)
-    target_include_directories(${PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan/include PRIVATE ${SPIRV_REFLECT_DIR})
+    target_include_directories(${PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${SPIRV_REFLECT_DIR})
 endif()

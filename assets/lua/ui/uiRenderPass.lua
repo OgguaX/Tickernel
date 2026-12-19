@@ -1,53 +1,41 @@
--- The UI over the frame, as Tickernel main's uiRenderPass.lua: for now one textured overlay (overlay.wgsl), a color
--- gradient masked to a disc, blended as main's UI blends.
+-- The UI's render pass, as Tickernel main's uiRenderPass.lua with its imagePipeline.lua and textPipeline.lua: the nodes
+-- (ui.lua) over the frame, masked by a stencil attachment whose value is how many masks a fragment is inside.
 local tkn = require("tkn")
 local uiRenderPass = {}
 
--- The overlay's textures, size x size: a color gradient of alpha 0.75, and a mask of a disc
-local function createOverlayTextures(pTknGfx, size)
-    local colors = {}
-    local mask = {}
-    for y = 0, size - 1 do
-        for x = 0, size - 1 do
-            colors[#colors + 1] = string.pack("BBBB", x * 255 // (size - 1), y * 255 // (size - 1), 255 - x * 255 // (size - 1), 192)
-            local dx = x - (size - 1) / 2
-            local dy = y - (size - 1) / 2
-            mask[#mask + 1] = string.char(dx * dx + dy * dy < (size / 2 - 2) ^ 2 and 255 or 0)
-        end
-    end
-    local pColorTexture = tkn.tknCreateTexturePtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_RGBA8_UNORM, size, size)
-    tkn.tknUpdateTexturePtr(pTknGfx, pColorTexture, 0, 0, size, size, table.concat(colors))
-    local pMaskTexture = tkn.tknCreateTexturePtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_R8_UNORM, size, size)
-    tkn.tknUpdateTexturePtr(pTknGfx, pMaskTexture, 0, 0, size, size, table.concat(mask))
-    return pColorTexture, pMaskTexture
-end
-
--- Its shaders are shaderPtrs, for the global bind group layout every pipeline shares; then createPipelines
+-- Its shader is in shaderPtrs, for the global bind group layout every pipeline shares; then createPipelines
 function uiRenderPass.setup(pTknGfx, assetsPath, pSwapchainAttachment)
     uiRenderPass.pSwapchainAttachment = pSwapchainAttachment
-    uiRenderPass.pOverlayShader = tkn.tknCreateShaderPtrWithName(pTknGfx, assetsPath, "overlay")
-    uiRenderPass.shaderPtrs = {uiRenderPass.pOverlayShader}
-    uiRenderPass.pOverlayColorTexture, uiRenderPass.pOverlayMaskTexture = createOverlayTextures(pTknGfx, 64)
-    uiRenderPass.pOverlaySampler = tkn.tknCreateSamplerPtr(pTknGfx, tkn.TKN_FILTER_LINEAR, tkn.TKN_FILTER_LINEAR, tkn.TKN_ADDRESS_MODE_CLAMP_TO_EDGE, tkn.TKN_ADDRESS_MODE_CLAMP_TO_EDGE)
-    uiRenderPass.pOverlayBindGroupLayout = tkn.tknCreateBindGroupLayoutPtr(pTknGfx, {uiRenderPass.pOverlayShader}, tkn.PIPELINE_GROUP)
-    uiRenderPass.pOverlayBindGroup = tkn.tknCreateBindGroupPtr(pTknGfx, uiRenderPass.pOverlayBindGroupLayout, {{
+    uiRenderPass.pStencilAttachment = tkn.tknCreateAttachmentPtr(pTknGfx, tkn.TKN_TEXTURE_FORMAT_STENCIL8)
+    uiRenderPass.pShader = tkn.tknCreateShaderPtrWithName(pTknGfx, assetsPath, "ui")
+    uiRenderPass.shaderPtrs = {uiRenderPass.pShader}
+    -- An image's or a font's texture and the sampler (ui.wgsl), set per node
+    uiRenderPass.pBindGroupLayout = tkn.tknCreateBindGroupLayoutPtr(pTknGfx, {uiRenderPass.pShader}, tkn.PIPELINE_GROUP)
+    -- Tickernel main's sampler clamps to a transparent border, which WebGPU has not: images are cut at whole texels
+    uiRenderPass.pSampler = tkn.tknCreateSamplerPtr(pTknGfx, tkn.TKN_FILTER_LINEAR, tkn.TKN_FILTER_LINEAR, tkn.TKN_ADDRESS_MODE_CLAMP_TO_EDGE, tkn.TKN_ADDRESS_MODE_CLAMP_TO_EDGE)
+end
+
+-- The bind group of a texture, for the nodes that draw it
+function uiRenderPass.createBindGroupPtr(pTknGfx, pTexture)
+    return tkn.tknCreateBindGroupPtr(pTknGfx, uiRenderPass.pBindGroupLayout, {{
         binding = 0,
-        pResource = uiRenderPass.pOverlayColorTexture,
+        pResource = pTexture,
     }, {
         binding = 1,
-        pResource = uiRenderPass.pOverlayMaskTexture,
-    }, {
-        binding = 2,
-        pResource = uiRenderPass.pOverlaySampler,
+        pResource = uiRenderPass.pSampler,
     }})
 end
 
-function uiRenderPass.createPipelines(pTknGfx, pGlobalBindGroupLayout, pEmptyBindGroupLayout)
-    uiRenderPass.pOverlayPipeline = tkn.tknCreatePipelinePtr(pTknGfx, {
-        pShader = uiRenderPass.pOverlayShader,
-        vertexEntryPoint = "vsOverlay",
-        fragmentEntryPoint = "fsOverlay",
-        bindGroupLayoutPtrs = {pGlobalBindGroupLayout, pEmptyBindGroupLayout, uiRenderPass.pOverlayBindGroupLayout},
+-- A fragment is drawn where the stencil equals the reference, the number of masks around the node (ui.lua); a mask adds
+-- itself where it draws, and takes itself back after its children
+local function createPipelinePtr(pTknGfx, pGlobalBindGroupLayout, pEmptyBindGroupLayout, pVertexFormat, pInstanceFormat, fragmentEntryPoint, stencilPassOperation)
+    return tkn.tknCreatePipelinePtr(pTknGfx, {
+        pShader = uiRenderPass.pShader,
+        vertexEntryPoint = "vsUi",
+        fragmentEntryPoint = fragmentEntryPoint,
+        pVertexFormat = pVertexFormat,
+        pInstanceFormat = pInstanceFormat,
+        bindGroupLayoutPtrs = {pGlobalBindGroupLayout, pEmptyBindGroupLayout, uiRenderPass.pBindGroupLayout},
         -- Tickernel main's UI blending: color over the frame by its alpha, the frame's alpha replaced
         colorTargets = {{
             pAttachment = uiRenderPass.pSwapchainAttachment,
@@ -57,34 +45,48 @@ function uiRenderPass.createPipelines(pTknGfx, pGlobalBindGroupLayout, pEmptyBin
             },
         }},
         cullMode = tkn.TKN_CULL_MODE_NONE,
+        pDepthStencilAttachment = uiRenderPass.pStencilAttachment,
+        stencilCompareFunction = tkn.TKN_COMPARE_FUNCTION_EQUAL,
+        stencilPassOperation = stencilPassOperation,
     })
 end
 
--- Over the swapchain as the passes before left it
-function uiRenderPass.record(pTknGfx, pGlobalBindGroup, pEmptyBindGroup)
+function uiRenderPass.createPipelines(pTknGfx, pGlobalBindGroupLayout, pEmptyBindGroupLayout, pVertexFormat, pInstanceFormat)
+    local function create(fragmentEntryPoint, stencilPassOperation)
+        return createPipelinePtr(pTknGfx, pGlobalBindGroupLayout, pEmptyBindGroupLayout, pVertexFormat, pInstanceFormat, fragmentEntryPoint, stencilPassOperation)
+    end
+    uiRenderPass.pImagePipeline = create("fsImage", tkn.TKN_STENCIL_OPERATION_KEEP)
+    uiRenderPass.pMaskPipeline = create("fsImage", tkn.TKN_STENCIL_OPERATION_INCREMENT_CLAMP)
+    uiRenderPass.pClearMaskPipeline = create("fsImage", tkn.TKN_STENCIL_OPERATION_DECREMENT_CLAMP)
+    uiRenderPass.pTextPipeline = create("fsText", tkn.TKN_STENCIL_OPERATION_KEEP)
+end
+
+-- Over the swapchain as the passes before left it, with no mask yet
+function uiRenderPass.begin(pTknGfx, pGlobalBindGroup, pEmptyBindGroup)
     tkn.tknBeginRenderPassPtr(pTknGfx, {
         colorAttachments = {{
             pAttachment = uiRenderPass.pSwapchainAttachment,
             loadOp = tkn.TKN_LOAD_OP_LOAD,
             storeOp = tkn.TKN_STORE_OP_STORE,
         }},
+        pDepthStencilAttachment = uiRenderPass.pStencilAttachment,
+        stencilLoadOp = tkn.TKN_LOAD_OP_CLEAR,
+        stencilStoreOp = tkn.TKN_STORE_OP_DISCARD,
+        stencilClearValue = 0,
     })
     tkn.tknSetBindGroupPtr(pTknGfx, tkn.GLOBAL_GROUP, pGlobalBindGroup)
     tkn.tknSetBindGroupPtr(pTknGfx, tkn.PASS_GROUP, pEmptyBindGroup)
-    tkn.tknSetBindGroupPtr(pTknGfx, tkn.PIPELINE_GROUP, uiRenderPass.pOverlayBindGroup)
-    tkn.tknSetPipelinePtr(pTknGfx, uiRenderPass.pOverlayPipeline)
-    tkn.tknDrawPtr(pTknGfx, 6)
-    tkn.tknEndRenderPassPtr(pTknGfx)
 end
 
 function uiRenderPass.teardown(pTknGfx)
-    tkn.tknDestroyPipelinePtr(pTknGfx, uiRenderPass.pOverlayPipeline)
-    tkn.tknDestroyBindGroupPtr(pTknGfx, uiRenderPass.pOverlayBindGroup)
-    tkn.tknDestroyBindGroupLayoutPtr(pTknGfx, uiRenderPass.pOverlayBindGroupLayout)
-    tkn.tknDestroySamplerPtr(pTknGfx, uiRenderPass.pOverlaySampler)
-    tkn.tknDestroyTexturePtr(pTknGfx, uiRenderPass.pOverlayMaskTexture)
-    tkn.tknDestroyTexturePtr(pTknGfx, uiRenderPass.pOverlayColorTexture)
-    tkn.tknDestroyShaderPtr(pTknGfx, uiRenderPass.pOverlayShader)
+    tkn.tknDestroyPipelinePtr(pTknGfx, uiRenderPass.pTextPipeline)
+    tkn.tknDestroyPipelinePtr(pTknGfx, uiRenderPass.pClearMaskPipeline)
+    tkn.tknDestroyPipelinePtr(pTknGfx, uiRenderPass.pMaskPipeline)
+    tkn.tknDestroyPipelinePtr(pTknGfx, uiRenderPass.pImagePipeline)
+    tkn.tknDestroySamplerPtr(pTknGfx, uiRenderPass.pSampler)
+    tkn.tknDestroyBindGroupLayoutPtr(pTknGfx, uiRenderPass.pBindGroupLayout)
+    tkn.tknDestroyShaderPtr(pTknGfx, uiRenderPass.pShader)
+    tkn.tknDestroyAttachmentPtr(pTknGfx, uiRenderPass.pStencilAttachment)
 end
 
 return uiRenderPass

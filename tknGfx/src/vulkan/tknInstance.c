@@ -4,7 +4,6 @@ void *tknCreateInstancePtr(void *pTknGfx, void *pInstanceFormat, uint32_t instan
 {
     TknInstance *pTknInstance = tknCalloc(1, sizeof(TknInstance));
     pTknInstance->pTknFormat = (TknFormat *)pInstanceFormat;
-    tknAddToHashSet(&pTknInstance->pTknFormat->referencePtrHashSet, pTknInstance);
     tknUpdateInstancePtr(pTknGfx, pTknInstance, instanceCount, 0, instanceCount, instances);
     return pTknInstance;
 }
@@ -14,7 +13,6 @@ void tknDestroyInstancePtr(void *pTknGfx, void *pInstance)
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknInstance *pTknInstance = (TknInstance *)pInstance;
     tknWaitForFrame(pGfx);
-    tknRemoveFromHashSet(&pTknInstance->pTknFormat->referencePtrHashSet, pTknInstance);
     tknDestroyBuffer(pGfx, &pTknInstance->buffer);
     tknFree(pTknInstance);
 }

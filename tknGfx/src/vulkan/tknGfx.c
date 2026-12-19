@@ -38,12 +38,11 @@ void tknFree(void *pointer)
 
 uint32_t tknGetMemoryTypeIndex(TknGfx *pGfx, uint32_t memoryTypeBits, VkMemoryPropertyFlags vkMemoryPropertyFlags)
 {
-    VkPhysicalDeviceMemoryProperties memoryProperties;
-    vkGetPhysicalDeviceMemoryProperties(pGfx->vkPhysicalDevice, &memoryProperties);
-    for (uint32_t memoryTypeIndex = 0; memoryTypeIndex < memoryProperties.memoryTypeCount; memoryTypeIndex++)
+    VkPhysicalDeviceMemoryProperties *pMemoryProperties = &pGfx->vkPhysicalDeviceMemoryProperties;
+    for (uint32_t memoryTypeIndex = 0; memoryTypeIndex < pMemoryProperties->memoryTypeCount; memoryTypeIndex++)
     {
         if ((memoryTypeBits & (1u << memoryTypeIndex)) &&
-            (memoryProperties.memoryTypes[memoryTypeIndex].propertyFlags & vkMemoryPropertyFlags) == vkMemoryPropertyFlags)
+            (pMemoryProperties->memoryTypes[memoryTypeIndex].propertyFlags & vkMemoryPropertyFlags) == vkMemoryPropertyFlags)
         {
             return memoryTypeIndex;
         }
@@ -194,6 +193,7 @@ static void tknPickPhysicalDevice(TknGfx *pGfx)
     }
     tknFree(physicalDevices);
     tknAssert(maxScore >= 0, "No GPU supports tknGfx");
+    vkGetPhysicalDeviceMemoryProperties(pGfx->vkPhysicalDevice, &pGfx->vkPhysicalDeviceMemoryProperties);
 }
 
 static void tknCreateDevice(TknGfx *pGfx)
@@ -219,6 +219,14 @@ static void tknCreateDevice(TknGfx *pGfx)
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR,
         .dynamicRendering = VK_TRUE,
     };
+    // WebGPU's texture-compression-bc and texture-compression-astc, enabled when the GPU has them: desktop GPUs have BC,
+    // mobile ones ASTC, Apple's both
+    VkPhysicalDeviceFeatures supportedFeatures;
+    vkGetPhysicalDeviceFeatures(pGfx->vkPhysicalDevice, &supportedFeatures);
+    pGfx->vkPhysicalDeviceFeatures = (VkPhysicalDeviceFeatures){
+        .textureCompressionBC = supportedFeatures.textureCompressionBC,
+        .textureCompressionASTC_LDR = supportedFeatures.textureCompressionASTC_LDR,
+    };
     VkDeviceCreateInfo vkDeviceCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .pNext = &dynamicRenderingFeatures,
@@ -226,6 +234,7 @@ static void tknCreateDevice(TknGfx *pGfx)
         .pQueueCreateInfos = &vkDeviceQueueCreateInfo,
         .enabledExtensionCount = extensionCount,
         .ppEnabledExtensionNames = extensionNames,
+        .pEnabledFeatures = &pGfx->vkPhysicalDeviceFeatures,
     };
     tknAssertVkResult(vkCreateDevice(pGfx->vkPhysicalDevice, &vkDeviceCreateInfo, NULL, &pGfx->vkDevice));
     vkGetDeviceQueue(pGfx->vkDevice, pGfx->queueFamilyIndex, 0, &pGfx->vkQueue);
@@ -388,6 +397,7 @@ void tknDestroyGfxPtr(void *pTknGfx)
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     tknAssertVkResult(vkDeviceWaitIdle(pGfx->vkDevice));
     tknDestroyRetiredBuffers(pGfx);
+    tknDestroyBuffer(pGfx, &pGfx->stagingBuffer);
     tknDestroyUniformBuffer(pGfx, pGfx->pEmptyUniformBuffer);
     tknDestroySampler(pGfx, pGfx->pEmptySampler);
     tknDestroyHashSet(pGfx->emptyAttachment.bindGroupPtrHashSet);

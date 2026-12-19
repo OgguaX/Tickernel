@@ -56,57 +56,49 @@ endforeach()
 add_custom_target(CompileShaders DEPENDS ${SPIRV_FILES})
 add_dependencies(${PROJECT_NAME} CompileShaders)
 
-## Compress textures
+## Compress the textures of res/textures to assets/textures with the tools of the environment, as glslc and tint, in
+## the formats that sample on every GPU (tknCreateTexturePtrWithPath of lua/src/tknLuaBinding.c picks one), each where
+## its tool is found, so a platform's package is built where its tool is:
+## - <name>.astc, ASTC 4x4, for mobile and Apple GPUs, by astcenc (https://github.com/ARM-software/astc-encoder)
+## - <name>.dds, BC7, for desktop GPUs, by texconv of DirectXTex (https://github.com/microsoft/DirectXTex), on Windows
+## 4 x 4 is the block of BC7: WebGPU takes no texture of a compressed format that is not of whole blocks, so the
+## textures are rounded up to multiples of 4 alike.
 find_program(ASTCENC astcenc)
-if(ASTCENC)
-    set(TEXTURE_SOURCE_DIR ${CMAKE_SOURCE_DIR}/res/textures)
-    set(TEXTURE_OUTPUT_DIR ${CMAKE_SOURCE_DIR}/assets/textures)
-    file(MAKE_DIRECTORY ${TEXTURE_OUTPUT_DIR})
-
-    file(GLOB_RECURSE TEXTURE_FILES
-        ${TEXTURE_SOURCE_DIR}/*.png
-        ${TEXTURE_SOURCE_DIR}/*.jpg
-        ${TEXTURE_SOURCE_DIR}/*.jpeg
-        ${TEXTURE_SOURCE_DIR}/*.tga
-        ${TEXTURE_SOURCE_DIR}/*.bmp
-    )
-
-    set(ASTC_TEXTURES)
-message(${ASTCENC}~)
-
-    foreach(TEXTURE ${TEXTURE_FILES})
-        get_filename_component(TEXTURE_NAME_WE ${TEXTURE} NAME_WE)
-        get_filename_component(TEXTURE_DIR ${TEXTURE} DIRECTORY)
-        string(REPLACE "${TEXTURE_SOURCE_DIR}" "" RELATIVE_DIR ${TEXTURE_DIR})
-        set(OUTPUT_DIR "${TEXTURE_OUTPUT_DIR}${RELATIVE_DIR}")
-        file(MAKE_DIRECTORY ${OUTPUT_DIR})
-
-        set(ASTC_OUTPUT "${OUTPUT_DIR}/${TEXTURE_NAME_WE}.astc")
-
-        add_custom_command(
-            OUTPUT ${ASTC_OUTPUT}
-            # -fastest      : 2
-            # -fast         : 3
-            # -medium       : 3
-            # -thorough     : 4
-            # -verythorough : 6
-            # -exhaustive   : 8
-            COMMAND ${ASTCENC} -cl ${TEXTURE} ${ASTC_OUTPUT} 6x6 -thorough
-            MAIN_DEPENDENCY ${TEXTURE}
-            COMMENT "Compressing texture: ${TEXTURE_NAME_WE}"
-            VERBATIM
-        )
-
-        list(APPEND ASTC_TEXTURES ${ASTC_OUTPUT})
-    endforeach()
-
-    if(TEXTURE_FILES)
-        add_custom_target(CompressTextures DEPENDS ${ASTC_TEXTURES})
-        add_dependencies(${PROJECT_NAME} CompressTextures)
-        message(STATUS "Texture compression target created")
-    else()
-        message(STATUS "No textures found to compress")
-    endif()
-else()
-    message(WARNING "ASTC encoder not found - ASTC texture compression disabled")
+find_program(TEXCONV texconv)
+if(NOT ASTCENC)
+    message(WARNING "astcenc not found: no ASTC textures")
 endif()
+if(NOT TEXCONV)
+    message(WARNING "texconv not found: no BC7 textures")
+endif()
+set(TEXTURE_SOURCE_DIR ${CMAKE_SOURCE_DIR}/res/textures)
+set(TEXTURE_OUTPUT_DIR ${CMAKE_SOURCE_DIR}/assets/textures)
+file(MAKE_DIRECTORY ${TEXTURE_OUTPUT_DIR})
+file(GLOB TEXTURE_FILES CONFIGURE_DEPENDS ${TEXTURE_SOURCE_DIR}/*.png ${TEXTURE_SOURCE_DIR}/*.jpg)
+set(COMPRESSED_TEXTURE_FILES)
+foreach(TEXTURE_FILE ${TEXTURE_FILES})
+    get_filename_component(TEXTURE_NAME ${TEXTURE_FILE} NAME_WE)
+    if(ASTCENC)
+        set(ASTC_FILE ${TEXTURE_OUTPUT_DIR}/${TEXTURE_NAME}.astc)
+        add_custom_command(
+            OUTPUT ${ASTC_FILE}
+            COMMAND ${ASTCENC} -cl ${TEXTURE_FILE} ${ASTC_FILE} 4x4 -thorough
+            MAIN_DEPENDENCY ${TEXTURE_FILE}
+            COMMENT "Compressing ${TEXTURE_NAME} to ASTC"
+            VERBATIM)
+        list(APPEND COMPRESSED_TEXTURE_FILES ${ASTC_FILE})
+    endif()
+    if(TEXCONV)
+        # One mip level, as the textures have no mipmaps; BC7 is written with the DX10 header
+        set(DDS_FILE ${TEXTURE_OUTPUT_DIR}/${TEXTURE_NAME}.dds)
+        add_custom_command(
+            OUTPUT ${DDS_FILE}
+            COMMAND ${TEXCONV} -nologo -y -f BC7_UNORM -m 1 -o ${TEXTURE_OUTPUT_DIR} ${TEXTURE_FILE}
+            MAIN_DEPENDENCY ${TEXTURE_FILE}
+            COMMENT "Compressing ${TEXTURE_NAME} to BC7"
+            VERBATIM)
+        list(APPEND COMPRESSED_TEXTURE_FILES ${DDS_FILE})
+    endif()
+endforeach()
+add_custom_target(CompressTextures DEPENDS ${COMPRESSED_TEXTURE_FILES})
+add_dependencies(${PROJECT_NAME} CompressTextures)

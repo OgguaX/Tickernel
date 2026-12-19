@@ -65,11 +65,9 @@ void tknTransitionAttachment(VkCommandBuffer vkCommandBuffer, TknAttachment *pTk
     pTknAttachment->vkImageLayout = newLayout;
 }
 
-// Creates the image, cleared to zero like a new WebGPU texture, in the layout attachments keep between render passes:
-// ready to be sampled
-void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExtent2D vkExtent)
+// Creates the image, of undefined layout, and its view
+static void tknCreateImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExtent2D vkExtent, VkImageUsageFlags vkImageUsageFlags)
 {
-    bool isDepth = VK_IMAGE_ASPECT_DEPTH_BIT == pTknAttachment->vkImageAspectFlags;
     VkImageCreateInfo vkImageCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType = VK_IMAGE_TYPE_2D,
@@ -83,8 +81,7 @@ void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExt
         .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT,
         .tiling = VK_IMAGE_TILING_OPTIMAL,
-        .usage = (isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
-                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        .usage = vkImageUsageFlags,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
@@ -114,9 +111,23 @@ void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExt
         .subresourceRange = subresourceRange,
     };
     tknAssertVkResult(vkCreateImageView(pGfx->vkDevice, &vkImageViewCreateInfo, NULL, &pTknAttachment->vkImageView));
-
-    VkCommandBuffer vkCommandBuffer = tknBeginSingleTimeCommands(pGfx);
     pTknAttachment->vkImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+}
+
+// Creates the image, cleared to zero like a new WebGPU texture, in the layout attachments keep between render passes:
+// ready to be sampled
+void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExtent2D vkExtent)
+{
+    bool isDepth = VK_IMAGE_ASPECT_COLOR_BIT != pTknAttachment->vkImageAspectFlags; // Or stencil
+    tknCreateImage(pGfx, pTknAttachment, vkExtent, (isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    VkImageSubresourceRange subresourceRange = {
+        .aspectMask = pTknAttachment->vkImageAspectFlags,
+        .baseMipLevel = 0,
+        .levelCount = 1,
+        .baseArrayLayer = 0,
+        .layerCount = 1,
+    };
+    VkCommandBuffer vkCommandBuffer = tknBeginSingleTimeCommands(pGfx);
     tknTransitionAttachment(vkCommandBuffer, pTknAttachment, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     if (isDepth)
     {
@@ -144,13 +155,44 @@ void *tknGetSwapchainAttachmentPtr(void *pTknGfx)
     return &((TknGfx *)pTknGfx)->swapchainAttachment;
 }
 
-// textureFormat is a VkFormat: VK_FORMAT_D32_SFLOAT is the only depth format of tknGfx
+// WebGPU's stencil8, as Dawn makes it: VK_FORMAT_S8_UINT, else a depth-stencil format whose depth is left unused, as
+// GPUs may lack VK_FORMAT_S8_UINT
+static VkFormat tknGetStencilFormat(TknGfx *pGfx)
+{
+    VkFormat vkFormats[] = {VK_FORMAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT};
+    for (uint32_t formatIndex = 0; formatIndex < sizeof(vkFormats) / sizeof(vkFormats[0]); formatIndex++)
+    {
+        VkFormatProperties vkFormatProperties;
+        vkGetPhysicalDeviceFormatProperties(pGfx->vkPhysicalDevice, vkFormats[formatIndex], &vkFormatProperties);
+        VkFormatFeatureFlags requiredFeatures = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        if (requiredFeatures == (vkFormatProperties.optimalTilingFeatures & requiredFeatures))
+        {
+            return vkFormats[formatIndex];
+        }
+    }
+    tknAssert(false, "No stencil format");
+    return VK_FORMAT_UNDEFINED;
+}
+
+// textureFormat is a VkFormat: VK_FORMAT_D32_SFLOAT and VK_FORMAT_S8_UINT are the depth and the stencil formats of tknGfx
 void *tknCreateAttachmentPtr(void *pTknGfx, uint32_t textureFormat)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknAttachment *pTknAttachment = tknCalloc(1, sizeof(TknAttachment));
-    pTknAttachment->vkFormat = (VkFormat)textureFormat;
-    pTknAttachment->vkImageAspectFlags = VK_FORMAT_D32_SFLOAT == pTknAttachment->vkFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    switch ((VkFormat)textureFormat)
+    {
+    case VK_FORMAT_D32_SFLOAT:
+        pTknAttachment->vkFormat = VK_FORMAT_D32_SFLOAT;
+        pTknAttachment->vkImageAspectFlags = VK_IMAGE_ASPECT_DEPTH_BIT;
+        break;
+    case VK_FORMAT_S8_UINT:
+        pTknAttachment->vkFormat = tknGetStencilFormat(pGfx);
+        pTknAttachment->vkImageAspectFlags = VK_FORMAT_S8_UINT == pTknAttachment->vkFormat ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+        break;
+    default:
+        pTknAttachment->vkFormat = (VkFormat)textureFormat;
+        pTknAttachment->vkImageAspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
+    }
     pTknAttachment->bindGroupPtrHashSet = tknCreateHashSet();
     tknCreateAttachmentImage(pGfx, pTknAttachment, pGfx->vkExtent);
     tknAddToHashSet(&pGfx->attachmentPtrHashSet, pTknAttachment);
@@ -174,61 +216,61 @@ void tknDestroyAttachmentPtr(void *pTknGfx, void *pAttachment)
     tknDestroyAttachment(pGfx, (TknAttachment *)pAttachment);
 }
 
-// textureFormat is a VkFormat, of color
-void *tknCreateTexturePtr(void *pTknGfx, uint32_t textureFormat, uint32_t width, uint32_t height)
-{
-    TknAttachment *pTknAttachment = tknCalloc(1, sizeof(TknAttachment));
-    pTknAttachment->vkFormat = (VkFormat)textureFormat;
-    pTknAttachment->vkImageAspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
-    pTknAttachment->bindGroupPtrHashSet = tknCreateHashSet();
-    tknCreateAttachmentImage((TknGfx *)pTknGfx, pTknAttachment, (VkExtent2D){width, height});
-    return pTknAttachment;
-}
-
-void tknDestroyTexturePtr(void *pTknGfx, void *pTexture)
-{
-    TknGfx *pGfx = (TknGfx *)pTknGfx;
-    tknWaitForFrame(pGfx);
-    tknDestroyAttachment(pGfx, (TknAttachment *)pTexture);
-}
-
-// The bytes of a texel of the color formats of tknGfx
-static uint32_t tknGetTexelSize(VkFormat vkFormat)
+// The texels of a texture format come in blocks of blockSide x blockSide texels, of blockSize bytes: blocks of one
+// texel but for the compressed formats
+static void tknGetTexelBlock(VkFormat vkFormat, uint32_t *pBlockSide, uint32_t *pBlockSize)
 {
     switch (vkFormat)
     {
     case VK_FORMAT_R8_UNORM:
-        return 1;
+        *pBlockSide = 1;
+        *pBlockSize = 1;
+        break;
     case VK_FORMAT_R8G8B8A8_UNORM:
-        return 4;
+        *pBlockSide = 1;
+        *pBlockSize = 4;
+        break;
     case VK_FORMAT_R16G16B16A16_SFLOAT:
-        return 8;
+        *pBlockSide = 1;
+        *pBlockSize = 8;
+        break;
+    case VK_FORMAT_BC7_UNORM_BLOCK:
+    case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
+        *pBlockSide = 4;
+        *pBlockSize = 16;
+        break;
     default:
-        tknAssert(false, "No texel size for format %d", vkFormat);
-        return 0;
+        tknAssert(false, "Format %d is not a texture format", vkFormat);
     }
 }
 
-// As writeBuffer (tknWriteBuffer): a submitted frame may still sample the texture, so it is waited for first, and the
-// texels are seen by the work submitted after this call
-void tknUpdateTexturePtr(void *pTknGfx, void *pTexture, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void *data, uint32_t size)
+// WebGPU's device.features: the compressed formats need texture-compression-bc or texture-compression-astc
+bool tknIsTextureFormatSupported(void *pTknGfx, uint32_t textureFormat)
 {
-    TknGfx *pGfx = (TknGfx *)pTknGfx;
-    TknAttachment *pTknAttachment = (TknAttachment *)pTexture;
-    uint32_t expectedSize = tknGetTexelSize(pTknAttachment->vkFormat) * width * height;
-    tknAssert(size == expectedSize, "Texture update of %u bytes, %u x %u texels are %u", size, width, height, expectedSize);
-    if (0 == size)
+    VkPhysicalDeviceFeatures *pFeatures = &((TknGfx *)pTknGfx)->vkPhysicalDeviceFeatures;
+    switch ((VkFormat)textureFormat)
     {
-        return;
+    case VK_FORMAT_BC7_UNORM_BLOCK:
+        return pFeatures->textureCompressionBC;
+    case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
+        return pFeatures->textureCompressionASTC_LDR;
+    default:
+        return true;
     }
-    tknWaitForFrame(pGfx);
-    VkBuffer stagingVkBuffer;
-    VkDeviceMemory stagingVkDeviceMemory;
-    tknCreateBuffer(pGfx, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &stagingVkBuffer, &stagingVkDeviceMemory);
-    void *pMappedData;
-    tknAssertVkResult(vkMapMemory(pGfx->vkDevice, stagingVkDeviceMemory, 0, size, 0, &pMappedData));
-    memcpy(pMappedData, data, size);
-    vkUnmapMemory(pGfx->vkDevice, stagingVkDeviceMemory);
+}
+
+// Copies the size bytes of data, or zeros if data is NULL, to the width x height rectangle at x, y
+static void tknWriteTexture(TknGfx *pGfx, TknAttachment *pTknAttachment, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void *data, uint32_t size)
+{
+    void *pMappedData = tknGetStagingData(pGfx, size);
+    if (NULL == data)
+    {
+        memset(pMappedData, 0, size);
+    }
+    else
+    {
+        memcpy(pMappedData, data, size);
+    }
     VkCommandBuffer vkCommandBuffer = tknBeginSingleTimeCommands(pGfx);
     tknTransitionAttachment(vkCommandBuffer, pTknAttachment, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy vkBufferImageCopy = {
@@ -244,9 +286,56 @@ void tknUpdateTexturePtr(void *pTknGfx, void *pTexture, uint32_t x, uint32_t y, 
         .imageOffset = {(int32_t)x, (int32_t)y, 0},
         .imageExtent = {width, height, 1},
     };
-    vkCmdCopyBufferToImage(vkCommandBuffer, stagingVkBuffer, pTknAttachment->vkImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &vkBufferImageCopy);
+    vkCmdCopyBufferToImage(vkCommandBuffer, pGfx->stagingBuffer.vkBuffer, pTknAttachment->vkImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &vkBufferImageCopy);
     tknTransitionAttachment(vkCommandBuffer, pTknAttachment, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     tknEndSingleTimeCommands(pGfx, vkCommandBuffer);
-    vkDestroyBuffer(pGfx->vkDevice, stagingVkBuffer, NULL);
-    vkFreeMemory(pGfx->vkDevice, stagingVkDeviceMemory, NULL);
+}
+
+// The bytes of the blocks of a width x height rectangle, which is of whole blocks
+static uint32_t tknGetTexelsSize(VkFormat vkFormat, uint32_t x, uint32_t y, uint32_t width, uint32_t height)
+{
+    uint32_t blockSide;
+    uint32_t blockSize;
+    tknGetTexelBlock(vkFormat, &blockSide, &blockSize);
+    tknAssert(0 == x % blockSide && 0 == y % blockSide && 0 == width % blockSide && 0 == height % blockSide,
+              "%u x %u texels at %u, %u are not whole blocks of %u x %u texels of format %d", width, height, x, y, blockSide, blockSide, vkFormat);
+    return width / blockSide * (height / blockSide) * blockSize;
+}
+
+// textureFormat is a VkFormat, of color. As WebGPU's textures of usage TEXTURE_BINDING | COPY_DST, it is neither an
+// attachment nor cleared: zeroed by a copy, which every format takes, as Dawn zeroes compressed textures
+void *tknCreateTexturePtr(void *pTknGfx, uint32_t textureFormat, uint32_t width, uint32_t height)
+{
+    TknGfx *pGfx = (TknGfx *)pTknGfx;
+    TknAttachment *pTknAttachment = tknCalloc(1, sizeof(TknAttachment));
+    pTknAttachment->vkFormat = (VkFormat)textureFormat;
+    pTknAttachment->vkImageAspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
+    pTknAttachment->bindGroupPtrHashSet = tknCreateHashSet();
+    uint32_t size = tknGetTexelsSize(pTknAttachment->vkFormat, 0, 0, width, height);
+    tknCreateImage(pGfx, pTknAttachment, (VkExtent2D){width, height}, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    tknWriteTexture(pGfx, pTknAttachment, 0, 0, width, height, NULL, size);
+    return pTknAttachment;
+}
+
+void tknDestroyTexturePtr(void *pTknGfx, void *pTexture)
+{
+    TknGfx *pGfx = (TknGfx *)pTknGfx;
+    tknWaitForFrame(pGfx);
+    tknDestroyAttachment(pGfx, (TknAttachment *)pTexture);
+}
+
+// As writeBuffer (tknWriteBuffer): a submitted frame may still sample the texture, so it is waited for first, and the
+// texels are seen by the work submitted after this call
+void tknUpdateTexturePtr(void *pTknGfx, void *pTexture, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void *data, uint32_t size)
+{
+    TknGfx *pGfx = (TknGfx *)pTknGfx;
+    TknAttachment *pTknAttachment = (TknAttachment *)pTexture;
+    uint32_t expectedSize = tknGetTexelsSize(pTknAttachment->vkFormat, x, y, width, height);
+    tknAssert(size == expectedSize, "Texture update of %u bytes, %u x %u texels are %u", size, width, height, expectedSize);
+    if (0 == size)
+    {
+        return;
+    }
+    tknWaitForFrame(pGfx);
+    tknWriteTexture(pGfx, pTknAttachment, x, y, width, height, data, size);
 }

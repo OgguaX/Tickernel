@@ -2,8 +2,16 @@
 #import <vulkan/vulkan.h>
 #import <vulkan/vulkan_metal.h>
 #import "tknGfx.h"
-#import "tknGfxVulkan.h"
 #import "tknLua.h"
+
+// pPlatformContext of tknCreateGfxPtr on Vulkan, as TknVulkanPlatformContext of tknGfx/src/vulkan/tknGfxInternal.h
+typedef struct TknVulkanPlatformContext
+{
+    VkInstance vkInstance;
+    VkSurfaceKHR vkSurface;
+    uint32_t width;
+    uint32_t height;
+} TknVulkanPlatformContext;
 
 @implementation EngineBinding {
     VkInstance _vkInstance;
@@ -12,7 +20,6 @@
     VkDebugUtilsMessengerEXT _vkDebugUtilsMessenger;
 #endif
     void *_pTknGfx;
-    void *_pTknEngine;
 }
 
 #ifdef DEBUG

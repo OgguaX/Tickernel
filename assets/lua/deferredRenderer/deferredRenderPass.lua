@@ -52,7 +52,7 @@ function deferredRenderPass.createPipelines(pTknGfx, pGlobalBindGroupLayout, pEm
         bindGroupLayoutPtrs = {pGlobalBindGroupLayout, pEmptyBindGroupLayout, pEmptyBindGroupLayout},
         colorTargets = {{pAttachment = deferredRenderPass.pAlbedoAttachment}, {pAttachment = deferredRenderPass.pNormalAttachment}},
         cullMode = tkn.TKN_CULL_MODE_NONE,
-        pDepthAttachment = deferredRenderPass.pDepthAttachment,
+        pDepthStencilAttachment = deferredRenderPass.pDepthAttachment,
         depthWriteEnabled = true,
         depthCompareFunction = tkn.TKN_COMPARE_FUNCTION_LESS,
     })
@@ -80,7 +80,7 @@ function deferredRenderPass.record(pTknGfx, pGlobalBindGroup, pEmptyBindGroup, v
             storeOp = tkn.TKN_STORE_OP_STORE,
             clearColor = {0, 0, 0, 0},
         }},
-        pDepthAttachment = deferredRenderPass.pDepthAttachment,
+        pDepthStencilAttachment = deferredRenderPass.pDepthAttachment,
         depthLoadOp = tkn.TKN_LOAD_OP_CLEAR,
         depthStoreOp = tkn.TKN_STORE_OP_DISCARD,
         depthClearValue = 1,

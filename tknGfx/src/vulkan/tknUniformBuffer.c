@@ -7,22 +7,7 @@ TknUniformBuffer *tknCreateUniformBuffer(TknGfx *pGfx, TknFormat *pTknFormat, ui
     pTknUniformBuffer->pTknFormat = pTknFormat;
     pTknUniformBuffer->size = size;
     pTknUniformBuffer->bindGroupPtrHashSet = tknCreateHashSet();
-    VkBufferCreateInfo vkBufferCreateInfo = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = size,
-        .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-    };
-    tknAssertVkResult(vkCreateBuffer(pGfx->vkDevice, &vkBufferCreateInfo, NULL, &pTknUniformBuffer->vkBuffer));
-    VkMemoryRequirements memoryRequirements;
-    vkGetBufferMemoryRequirements(pGfx->vkDevice, pTknUniformBuffer->vkBuffer, &memoryRequirements);
-    VkMemoryAllocateInfo vkMemoryAllocateInfo = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-        .allocationSize = memoryRequirements.size,
-        .memoryTypeIndex = tknGetMemoryTypeIndex(pGfx, memoryRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
-    };
-    tknAssertVkResult(vkAllocateMemory(pGfx->vkDevice, &vkMemoryAllocateInfo, NULL, &pTknUniformBuffer->vkDeviceMemory));
-    tknAssertVkResult(vkBindBufferMemory(pGfx->vkDevice, pTknUniformBuffer->vkBuffer, pTknUniformBuffer->vkDeviceMemory, 0));
+    tknCreateBuffer(pGfx, size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &pTknUniformBuffer->vkBuffer, &pTknUniformBuffer->vkDeviceMemory);
     tknAssertVkResult(vkMapMemory(pGfx->vkDevice, pTknUniformBuffer->vkDeviceMemory, 0, size, 0, &pTknUniformBuffer->pMappedData));
     // WebGPU buffers start zeroed
     memset(pTknUniformBuffer->pMappedData, 0, size);
@@ -33,9 +18,7 @@ void *tknCreateUniformBufferPtr(void *pTknGfx, void *pFormat)
 {
     TknFormat *pTknFormat = (TknFormat *)pFormat;
     // The size of the WGSL struct, which WGSL rounds up to 16 bytes: tint reads it as whole vec4s (as Dawn)
-    TknUniformBuffer *pTknUniformBuffer = tknCreateUniformBuffer((TknGfx *)pTknGfx, pTknFormat, (pTknFormat->stride + 15) & ~15u);
-    tknAddToHashSet(&pTknFormat->referencePtrHashSet, pTknUniformBuffer);
-    return pTknUniformBuffer;
+    return tknCreateUniformBuffer((TknGfx *)pTknGfx, pTknFormat, (pTknFormat->stride + 15) & ~15u);
 }
 
 void tknDestroyUniformBuffer(TknGfx *pGfx, TknUniformBuffer *pTknUniformBuffer)
@@ -53,7 +36,6 @@ void tknDestroyUniformBufferPtr(void *pTknGfx, void *pUniformBuffer)
     TknUniformBuffer *pTknUniformBuffer = (TknUniformBuffer *)pUniformBuffer;
     tknWaitForFrame(pGfx);
     tknUnbindResource(pGfx, &pTknUniformBuffer->bindGroupPtrHashSet, pTknUniformBuffer, pGfx->pEmptyUniformBuffer);
-    tknRemoveFromHashSet(&pTknUniformBuffer->pTknFormat->referencePtrHashSet, pTknUniformBuffer);
     tknDestroyUniformBuffer(pGfx, pTknUniformBuffer);
 }
 

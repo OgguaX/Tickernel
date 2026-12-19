@@ -33,8 +33,11 @@ addToLibrary({
 
     // ───────────── Enum value -> WebGPU string (indices are the explicit enum values in tknGfx.h) ─────────────
     // Indexed by the Vulkan values (assets/lua/tknConstants.lua)
-    $tknTextureFormats: JSON.stringify({ 9: 'r8unorm', 37: 'rgba8unorm', 97: 'rgba16float', 126: 'depth32float' }),
-    $tknTexelSizes: JSON.stringify({ r8unorm: 1, rgba8unorm: 4, rgba16float: 8 }), // Of the formats of textures
+    $tknTextureFormats: JSON.stringify({ 9: 'r8unorm', 37: 'rgba8unorm', 97: 'rgba16float', 126: 'depth32float', 127: 'stencil8', 145: 'bc7-rgba-unorm', 157: 'astc-4x4-unorm' }),
+    // Of the formats of textures, the side in texels and the bytes of their texel blocks: one texel but for the compressed
+    $tknTexelBlocks: JSON.stringify({ r8unorm: [1, 1], rgba8unorm: [1, 4], rgba16float: [1, 8], 'bc7-rgba-unorm': [4, 16], 'astc-4x4-unorm': [4, 16] }),
+    // The optional features the compressed formats need
+    $tknTextureFeatures: JSON.stringify({ 'bc7-rgba-unorm': 'texture-compression-bc', 'astc-4x4-unorm': 'texture-compression-astc' }),
     $tknFilters: JSON.stringify({ 1: 'linear' }),
     $tknAddressModes: JSON.stringify({ 2: 'clamp-to-edge' }),
     $tknBlendOperations: JSON.stringify({ 0: 'add' }),
@@ -46,6 +49,7 @@ addToLibrary({
     $tknCompareFunctions: JSON.stringify(['never', 'less', 'equal', 'less-equal', 'greater', 'not-equal', 'greater-equal', 'always']),
     $tknLoadOps: JSON.stringify(['load', 'clear']),
     $tknStoreOps: JSON.stringify(['store', 'discard']),
+    $tknStencilOperations: JSON.stringify({ 0: 'keep', 3: 'increment-clamp', 4: 'decrement-clamp' }),
     // Vulkan's guaranteed maxUniformBufferRange, within WebGPU's maxUniformBufferBindingSize: the size of the empty uniform
     // buffer, which must fit every uniform binding
     $tknMaxUniformBindingSize: '16384',
@@ -54,7 +58,7 @@ addToLibrary({
     // pPlatformContext: handle of a GPUCanvasContext, owned by the host
     // Adapter and device requests are asynchronous in WebGPU, so this function is async:
     // with -sASYNCIFY the C caller waits here as if it were an ordinary blocking call.
-    tknCreateGfxPtr__deps: ['$tknGet', '$tknPut', '$tknFail', '$tknMaxUniformBindingSize', '$tknCreateAttachmentTexture'],
+    tknCreateGfxPtr__deps: ['$tknGet', '$tknPut', '$tknFail', '$tknMaxUniformBindingSize', '$tknCreateAttachmentTexture', '$tknTextureFeatures'],
     tknCreateGfxPtr__async: 'auto',
     tknCreateGfxPtr: async (pPlatformContext) => {
         const canvasContext = tknGet(pPlatformContext);
@@ -65,8 +69,10 @@ addToLibrary({
         const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
         if (adapter === null) tknFail('no WebGPU adapter available');
 
-        // Create the device and its queue (Vulkan: vkCreateDevice + vkGetDeviceQueue)
-        const device = await adapter.requestDevice();
+        // Create the device and its queue (Vulkan: vkCreateDevice + vkGetDeviceQueue), with the texture compressions the
+        // adapter has: desktop GPUs have BC, mobile ones ASTC, Apple's both
+        const requiredFeatures = Object.values(tknTextureFeatures).filter((feature) => adapter.features.has(feature));
+        const device = await adapter.requestDevice({ requiredFeatures });
 
         // Configure the swapchain (Vulkan: vkCreateSwapchainKHR). Its size is the canvas size.
         const format = gpu.getPreferredCanvasFormat();
@@ -177,10 +183,25 @@ addToLibrary({
     },
 
     // ───────────── Texture and sampler ─────────────
+    tknIsTextureFormatSupported__deps: ['$tknGet', '$tknTextureFormats', '$tknTextureFeatures'],
+    tknIsTextureFormatSupported: (pTknGfx, textureFormat) => {
+        const feature = tknTextureFeatures[tknTextureFormats[textureFormat]];
+        return feature === undefined || tknGet(pTknGfx).device.features.has(feature);
+    },
+
+    // The bytes of the blocks of a width x height rectangle, which is of whole blocks
+    $tknGetTexelsSize__deps: ['$tknFail', '$tknTexelBlocks'],
+    $tknGetTexelsSize: (format, x, y, width, height) => {
+        const [blockSide, blockSize] = tknTexelBlocks[format];
+        if ([x, y, width, height].some((value) => value % blockSide !== 0)) tknFail(`${width} x ${height} texels at ${x}, ${y} are not whole blocks of ${blockSide} x ${blockSide} texels of ${format}`);
+        return (width / blockSide) * (height / blockSide) * blockSize;
+    },
+
     // Sampled as an attachment is, so the bind groups treat both alike
-    tknCreateTexturePtr__deps: ['$tknGet', '$tknPut', '$tknTextureFormats'],
+    tknCreateTexturePtr__deps: ['$tknGet', '$tknPut', '$tknTextureFormats', '$tknGetTexelsSize'],
     tknCreateTexturePtr: (pTknGfx, textureFormat, width, height) => {
         const format = tknTextureFormats[textureFormat];
+        tknGetTexelsSize(format, 0, 0, width, height);
         const texture = tknGet(pTknGfx).device.createTexture({ size: [width, height], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
         return tknPut({ format, texture, view: texture.createView(), bindGroups: new Set() });
     },
@@ -194,13 +215,16 @@ addToLibrary({
         tknDrop(pTexture);
     },
 
-    tknUpdateTexturePtr__deps: ['$tknGet', '$tknFail', '$tknTexelSizes', '$HEAPU8'],
+    // Rows of blocks: rowsPerImage counts them
+    tknUpdateTexturePtr__deps: ['$tknGet', '$tknFail', '$tknTexelBlocks', '$tknGetTexelsSize', '$HEAPU8'],
     tknUpdateTexturePtr: (pTknGfx, pTexture, x, y, width, height, data, size) => {
         const texture = tknGet(pTexture);
-        const bytesPerRow = tknTexelSizes[texture.format] * width;
-        if (size !== bytesPerRow * height) tknFail(`texture update of ${size} bytes, ${width} x ${height} texels are ${bytesPerRow * height}`);
+        const expectedSize = tknGetTexelsSize(texture.format, x, y, width, height);
+        if (size !== expectedSize) tknFail(`texture update of ${size} bytes, ${width} x ${height} texels are ${expectedSize}`);
         if (size === 0) return;
-        tknGet(pTknGfx).device.queue.writeTexture({ texture: texture.texture, origin: [x, y] }, HEAPU8.subarray(data, data + size), { bytesPerRow, rowsPerImage: height }, [width, height]);
+        const [blockSide, blockSize] = tknTexelBlocks[texture.format];
+        const layout = { bytesPerRow: (width / blockSide) * blockSize, rowsPerImage: height / blockSide };
+        tknGet(pTknGfx).device.queue.writeTexture({ texture: texture.texture, origin: [x, y] }, HEAPU8.subarray(data, data + size), layout, [width, height]);
     },
 
     tknCreateSamplerPtr__deps: ['$tknGet', '$tknPut', '$tknFilters', '$tknAddressModes'],
@@ -233,14 +257,11 @@ addToLibrary({
             fields.push({ type, count });
             valueCount += count;
         }
-        // references: the meshes, instances and uniform buffers made with it, which it must outlive
-        return tknPut({ fields, valueCount, stride: 4 * valueCount, references: new Set() });
+        return tknPut({ fields, valueCount, stride: 4 * valueCount });
     },
 
-    tknDestroyFormatPtr__deps: ['$tknGet', '$tknDrop', '$tknFail'],
+    tknDestroyFormatPtr__deps: ['$tknDrop'],
     tknDestroyFormatPtr: (pTknGfx, pFormat) => {
-        const format = tknGet(pFormat);
-        if (format.references.size > 0) tknFail(`format destroyed with ${format.references.size} meshes, instances or uniform buffers made with it`);
         tknDrop(pFormat);
     },
 
@@ -272,7 +293,6 @@ addToLibrary({
         // The size of the WGSL struct, which WGSL rounds up to 16 bytes, as on Vulkan (tknUniformBuffer.c)
         const buffer = tknGet(pTknGfx).device.createBuffer({ size: Math.ceil(format.stride / 16) * 16, usage });
         const uniformBuffer = { format, buffer, bindGroups: new Set() };
-        format.references.add(uniformBuffer);
         return tknPut(uniformBuffer);
     },
 
@@ -281,7 +301,6 @@ addToLibrary({
     tknDestroyUniformBufferPtr: (pTknGfx, pUniformBuffer) => {
         const uniformBuffer = tknGet(pUniformBuffer);
         tknUnbindResource(tknGet(pTknGfx), uniformBuffer);
-        uniformBuffer.format.references.delete(uniformBuffer);
         uniformBuffer.buffer.destroy();
         tknDrop(pUniformBuffer);
     },
@@ -335,7 +354,6 @@ addToLibrary({
     tknCreateMeshPtr__deps: ['$tknGet', '$tknPut', '$tknIndexFormats', 'tknUpdateMeshPtr'],
     tknCreateMeshPtr: (pTknGfx, pVertexFormat, vertexCount, vertices, indexFormat, indexCount, indices) => {
         const mesh = { format: tknGet(pVertexFormat), vertexBuffer: null, indexBuffer: null, indexFormat: tknIndexFormats[indexFormat], indexCount: 0 };
-        mesh.format.references.add(mesh);
         const pMesh = tknPut(mesh);
         _tknUpdateMeshPtr(pTknGfx, pMesh, vertexCount, vertices, indexCount, indices);
         return pMesh;
@@ -344,7 +362,6 @@ addToLibrary({
     tknDestroyMeshPtr__deps: ['$tknGet', '$tknDrop'],
     tknDestroyMeshPtr: (pTknGfx, pMesh) => {
         const mesh = tknGet(pMesh);
-        mesh.format.references.delete(mesh);
         mesh.vertexBuffer?.destroy();
         mesh.indexBuffer?.destroy();
         tknDrop(pMesh);
@@ -364,7 +381,6 @@ addToLibrary({
     tknCreateInstancePtr__deps: ['$tknGet', '$tknPut', 'tknUpdateInstancePtr'],
     tknCreateInstancePtr: (pTknGfx, pInstanceFormat, instanceCount, instances) => {
         const instance = { format: tknGet(pInstanceFormat), buffer: null, instanceCount: 0 };
-        instance.format.references.add(instance);
         const pInstance = tknPut(instance);
         _tknUpdateInstancePtr(pTknGfx, pInstance, instanceCount, 0, instanceCount, instances);
         return pInstance;
@@ -373,7 +389,6 @@ addToLibrary({
     tknDestroyInstancePtr__deps: ['$tknGet', '$tknDrop'],
     tknDestroyInstancePtr: (pTknGfx, pInstance) => {
         const instance = tknGet(pInstance);
-        instance.format.references.delete(instance);
         instance.buffer?.destroy();
         tknDrop(pInstance);
     },
@@ -485,10 +500,10 @@ addToLibrary({
     },
 
     // ───────────── Pipeline ─────────────
-    tknCreatePipelinePtr__deps: ['$tknGet', '$tknPut', '$tknFail', '$tknCullModes', '$tknCompareFunctions', '$tknBlendOperations', '$tknBlendFactors', '$UTF8ToString', '$HEAPU8', '$HEAPU32'],
+    tknCreatePipelinePtr__deps: ['$tknGet', '$tknPut', '$tknFail', '$tknCullModes', '$tknCompareFunctions', '$tknStencilOperations', '$tknBlendOperations', '$tknBlendFactors', '$UTF8ToString', '$HEAPU8', '$HEAPU32'],
     // Slot 0 is the mesh's vertex buffer, slot 1 the instance buffer. The fields of the formats are at @location 0, 1, ...
     tknCreatePipelinePtr: (pTknGfx, pShader, vertexEntryPoint, fragmentEntryPoint, pVertexFormat, pInstanceFormat,
-        bindGroupLayoutCount, bindGroupLayoutPtrs, colorAttachmentCount, colorAttachmentPtrs, blendEnableds, blends, cullMode, pDepthAttachment, depthWriteEnabled, depthCompareFunction) => {
+        bindGroupLayoutCount, bindGroupLayoutPtrs, colorAttachmentCount, colorAttachmentPtrs, blendEnableds, blends, cullMode, pDepthStencilAttachment, depthWriteEnabled, depthCompareFunction, stencilCompareFunction, stencilPassOperation) => {
         const device = tknGet(pTknGfx).device;
         const shader = tknGet(pShader);
         const module = shader.module;
@@ -528,12 +543,18 @@ addToLibrary({
             fragment: { module, entryPoint: UTF8ToString(fragmentEntryPoint), targets },
             primitive: { cullMode: tknCullModes[cullMode] },
         };
-        if (pDepthAttachment !== 0) {
-            descriptor.depthStencil = {
-                format: tknGet(pDepthAttachment).format,
-                depthWriteEnabled: depthWriteEnabled !== 0,
-                depthCompare: tknCompareFunctions[depthCompareFunction],
-            };
+        // WebGPU takes the depth state only for a format with depth, the stencil state only for one with stencil
+        if (pDepthStencilAttachment !== 0) {
+            const format = tknGet(pDepthStencilAttachment).format;
+            descriptor.depthStencil = { format };
+            if (format === 'depth32float') {
+                descriptor.depthStencil.depthWriteEnabled = depthWriteEnabled !== 0;
+                descriptor.depthStencil.depthCompare = tknCompareFunctions[depthCompareFunction];
+            } else {
+                const face = { compare: tknCompareFunctions[stencilCompareFunction], passOp: tknStencilOperations[stencilPassOperation] };
+                descriptor.depthStencil.stencilFront = face;
+                descriptor.depthStencil.stencilBack = face;
+            }
         }
         return tknPut(device.createRenderPipeline(descriptor));
     },
@@ -544,7 +565,7 @@ addToLibrary({
     // ───────────── Command recording ─────────────
     tknBeginRenderPassPtr__deps: ['$tknGet', '$tknLoadOps', '$tknStoreOps', '$HEAPU32', '$HEAPF32'],
     tknBeginRenderPassPtr: (pTknGfx, colorAttachmentCount, colorAttachmentPtrs, colorLoadOps, colorStoreOps, clearColors,
-        pDepthAttachment, depthLoadOp, depthStoreOp, depthClearValue) => {
+        pDepthStencilAttachment, depthLoadOp, depthStoreOp, depthClearValue, stencilLoadOp, stencilStoreOp, stencilClearValue) => {
         const tknGfx = tknGet(pTknGfx);
         const colorAttachments = [];
         for (let attachmentIndex = 0; attachmentIndex < colorAttachmentCount; attachmentIndex++) {
@@ -557,13 +578,14 @@ addToLibrary({
             });
         }
         const descriptor = { colorAttachments };
-        if (pDepthAttachment !== 0) {
-            descriptor.depthStencilAttachment = {
-                view: tknGet(pDepthAttachment).view,
-                depthLoadOp: tknLoadOps[depthLoadOp],
-                depthStoreOp: tknStoreOps[depthStoreOp],
-                depthClearValue,
-            };
+        if (pDepthStencilAttachment !== 0) {
+            const attachment = tknGet(pDepthStencilAttachment);
+            descriptor.depthStencilAttachment = { view: attachment.view };
+            if (attachment.format === 'depth32float') {
+                Object.assign(descriptor.depthStencilAttachment, { depthLoadOp: tknLoadOps[depthLoadOp], depthStoreOp: tknStoreOps[depthStoreOp], depthClearValue });
+            } else {
+                Object.assign(descriptor.depthStencilAttachment, { stencilLoadOp: tknLoadOps[stencilLoadOp], stencilStoreOp: tknStoreOps[stencilStoreOp], stencilClearValue });
+            }
         }
         tknGfx.pass = tknGfx.encoder.beginRenderPass(descriptor);
     },
@@ -576,6 +598,11 @@ addToLibrary({
     tknSetPipelinePtr__deps: ['$tknGet'],
     tknSetPipelinePtr: (pTknGfx, pPipeline) => {
         tknGet(pTknGfx).pass.setPipeline(tknGet(pPipeline));
+    },
+
+    tknSetStencilReferencePtr__deps: ['$tknGet'],
+    tknSetStencilReferencePtr: (pTknGfx, reference) => {
+        tknGet(pTknGfx).pass.setStencilReference(reference);
     },
 
     tknSetBindGroupPtr__deps: ['$tknGet'],

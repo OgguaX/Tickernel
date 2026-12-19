@@ -33,15 +33,16 @@ static void tknAddVertexAttributes(TknFormat *pTknFormat, uint32_t binding, VkVe
     }
 }
 
-// cullMode and depthCompareFunction are a VkCullModeFlags and a VkCompareOp, the blend operations and factors VkBlendOps
-// and VkBlendFactors. The rest is WebGPU's default state: triangle list, counter-clockwise front faces, one sample. The mesh's vertex buffer is bound at binding 0,
+// cullMode is a VkCullModeFlags, the compare functions VkCompareOps, stencilPassOperation a VkStencilOp, the blend
+// operations and factors VkBlendOps and VkBlendFactors. The rest is WebGPU's default state: triangle list, counter-clockwise front faces, one sample. The mesh's vertex buffer is bound at binding 0,
 // the instance buffer at binding 1.
-void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntryPoint, const char *fragmentEntryPoint, void *pVertexFormat, void *pInstanceFormat, uint32_t bindGroupLayoutCount, void *const *bindGroupLayoutPtrs, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, const bool *blendEnableds, const uint32_t *blends, uint32_t cullMode, void *pDepthAttachment, bool depthWriteEnabled, uint32_t depthCompareFunction)
+void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntryPoint, const char *fragmentEntryPoint, void *pVertexFormat, void *pInstanceFormat, uint32_t bindGroupLayoutCount, void *const *bindGroupLayoutPtrs, uint32_t colorAttachmentCount, void *const *colorAttachmentPtrs, const bool *blendEnableds, const uint32_t *blends, uint32_t cullMode, void *pDepthStencilAttachment, bool depthWriteEnabled, uint32_t depthCompareFunction, uint32_t stencilCompareFunction, uint32_t stencilPassOperation)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknShader *pTknShader = (TknShader *)pShader;
     TknFormat *pVertexTknFormat = (TknFormat *)pVertexFormat;
     TknFormat *pInstanceTknFormat = (TknFormat *)pInstanceFormat;
+    TknAttachment *pDepthStencilTknAttachment = (TknAttachment *)pDepthStencilAttachment;
     uint32_t attributeCount = 0;
     VkVertexInputAttributeDescription vkVertexInputAttributeDescriptions[TKN_MAX_VERTEX_ATTRIBUTE_COUNT];
     uint32_t vkVertexInputBindingDescriptionCount = 0;
@@ -126,7 +127,8 @@ void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntry
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
         .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
     };
-    // The viewport and the scissor are set by each render pass to the frame size
+    // The viewport and the scissor are set by each render pass to the frame size, the stencil reference by
+    // tknSetStencilReferencePtr
     VkPipelineViewportStateCreateInfo vkPipelineViewportStateCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
         .viewportCount = 1,
@@ -135,10 +137,11 @@ void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntry
     VkDynamicState vkDynamicStates[] = {
         VK_DYNAMIC_STATE_VIEWPORT,
         VK_DYNAMIC_STATE_SCISSOR,
+        VK_DYNAMIC_STATE_STENCIL_REFERENCE,
     };
     VkPipelineDynamicStateCreateInfo vkPipelineDynamicStateCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-        .dynamicStateCount = 2,
+        .dynamicStateCount = sizeof(vkDynamicStates) / sizeof(vkDynamicStates[0]),
         .pDynamicStates = vkDynamicStates,
     };
     // The flipped viewport (tknBeginRenderPassPtr) gives WebGPU's framebuffer coordinates, so the winding matches
@@ -154,13 +157,38 @@ void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntry
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
         .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
     };
+    // A stencil8 attachment may be made of a depth-stencil format (tknCreateAttachmentPtr): only a depth32float one has
+    // the depth of WebGPU, the other's depth is left untested, as Dawn does
+    VkImageAspectFlags aspectFlags = NULL == pDepthStencilTknAttachment ? 0 : pDepthStencilTknAttachment->vkImageAspectFlags;
+    bool hasDepth = NULL != pDepthStencilTknAttachment && VK_FORMAT_D32_SFLOAT == pDepthStencilTknAttachment->vkFormat;
+    if (!hasDepth)
+    {
+        depthWriteEnabled = false;
+        depthCompareFunction = VK_COMPARE_OP_ALWAYS;
+    }
+    if (0 == (aspectFlags & VK_IMAGE_ASPECT_STENCIL_BIT))
+    {
+        stencilCompareFunction = VK_COMPARE_OP_ALWAYS;
+        stencilPassOperation = VK_STENCIL_OP_KEEP;
+    }
+    VkStencilOpState vkStencilOpState = {
+        .failOp = VK_STENCIL_OP_KEEP,
+        .passOp = (VkStencilOp)stencilPassOperation,
+        .depthFailOp = VK_STENCIL_OP_KEEP,
+        .compareOp = (VkCompareOp)stencilCompareFunction,
+        .compareMask = 0xFF,
+        .writeMask = 0xFF,
+    };
     VkPipelineDepthStencilStateCreateInfo vkPipelineDepthStencilStateCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-        // As Dawn and wgpu: a test that always passes and writes nothing is skipped, sparing the depth reads. Writes
-        // need the test enabled, as Vulkan skips them otherwise.
+        // As Dawn and wgpu: a test that always passes and writes nothing is skipped, sparing the reads. Writes need the
+        // test enabled, as Vulkan skips them otherwise.
         .depthTestEnable = !(VK_COMPARE_OP_ALWAYS == (VkCompareOp)depthCompareFunction && !depthWriteEnabled),
         .depthWriteEnable = depthWriteEnabled,
         .depthCompareOp = (VkCompareOp)depthCompareFunction,
+        .stencilTestEnable = !(VK_COMPARE_OP_ALWAYS == (VkCompareOp)stencilCompareFunction && VK_STENCIL_OP_KEEP == (VkStencilOp)stencilPassOperation),
+        .front = vkStencilOpState,
+        .back = vkStencilOpState,
     };
 
     VkFormat colorAttachmentFormats[TKN_MAX_COLOR_ATTACHMENT_COUNT];
@@ -189,7 +217,8 @@ void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntry
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR,
         .colorAttachmentCount = colorAttachmentCount,
         .pColorAttachmentFormats = colorAttachmentFormats,
-        .depthAttachmentFormat = NULL == pDepthAttachment ? VK_FORMAT_UNDEFINED : ((TknAttachment *)pDepthAttachment)->vkFormat,
+        .depthAttachmentFormat = (aspectFlags & VK_IMAGE_ASPECT_DEPTH_BIT) ? pDepthStencilTknAttachment->vkFormat : VK_FORMAT_UNDEFINED,
+        .stencilAttachmentFormat = (aspectFlags & VK_IMAGE_ASPECT_STENCIL_BIT) ? pDepthStencilTknAttachment->vkFormat : VK_FORMAT_UNDEFINED,
     };
     VkGraphicsPipelineCreateInfo vkGraphicsPipelineCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
@@ -201,7 +230,7 @@ void *tknCreatePipelinePtr(void *pTknGfx, void *pShader, const char *vertexEntry
         .pViewportState = &vkPipelineViewportStateCreateInfo,
         .pRasterizationState = &vkPipelineRasterizationStateCreateInfo,
         .pMultisampleState = &vkPipelineMultisampleStateCreateInfo,
-        .pDepthStencilState = NULL == pDepthAttachment ? NULL : &vkPipelineDepthStencilStateCreateInfo,
+        .pDepthStencilState = NULL == pDepthStencilTknAttachment ? NULL : &vkPipelineDepthStencilStateCreateInfo,
         .pColorBlendState = &vkPipelineColorBlendStateCreateInfo,
         .pDynamicState = &vkPipelineDynamicStateCreateInfo,
         .layout = pTknPipeline->vkPipelineLayout,

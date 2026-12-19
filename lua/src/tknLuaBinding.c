@@ -1,11 +1,24 @@
 // Lua calls mirror tknGfx.h: pointers are light userdata, enums are plain numbers (named in assets/lua/tknConstants.lua),
 // and parameters that tknGfx takes as parallel arrays are given as one table per entry.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include "tknLuaBinding.h"
 #include "lauxlib.h"
 #include "tknGfx.h"
+#include "tknFont.h"
 
 #define TKN_MAX_ENTRY_COUNT 16
+#define TKN_LOAD_OP_LOAD 0 // tkn.TKN_LOAD_OP_LOAD of tknConstants.lua
 #define TKN_LOAD_OP_CLEAR 1 // tkn.TKN_LOAD_OP_CLEAR of tknConstants.lua
+#define TKN_STORE_OP_STORE 0 // tkn.TKN_STORE_OP_STORE of tknConstants.lua
+#define TKN_COMPARE_FUNCTION_ALWAYS 7 // tkn.TKN_COMPARE_FUNCTION_ALWAYS of tknConstants.lua
+#define TKN_STENCIL_OPERATION_KEEP 0 // tkn.TKN_STENCIL_OPERATION_KEEP of tknConstants.lua
+#define TKN_TEXTURE_FORMAT_BC7_RGBA_UNORM 145 // tkn.TKN_TEXTURE_FORMAT_BC7_RGBA_UNORM of tknConstants.lua
+#define TKN_TEXTURE_FORMAT_ASTC_4X4_UNORM 157 // tkn.TKN_TEXTURE_FORMAT_ASTC_4X4_UNORM of tknConstants.lua
 
 // ───────────── Table fields ─────────────
 static void *getFieldPointer(lua_State *pLuaState, int tableIndex, const char *key)
@@ -20,6 +33,15 @@ static lua_Integer checkFieldInteger(lua_State *pLuaState, int tableIndex, const
 {
     lua_getfield(pLuaState, tableIndex, key);
     lua_Integer value = luaL_checkinteger(pLuaState, -1);
+    lua_pop(pLuaState, 1);
+    return value;
+}
+
+// A missing value is defaultValue
+static lua_Integer optFieldInteger(lua_State *pLuaState, int tableIndex, const char *key, lua_Integer defaultValue)
+{
+    lua_getfield(pLuaState, tableIndex, key);
+    lua_Integer value = luaL_optinteger(pLuaState, -1, defaultValue);
     lua_pop(pLuaState, 1);
     return value;
 }
@@ -58,32 +80,99 @@ static uint32_t checkListLength(lua_State *pLuaState, int listIndex)
 }
 
 // ───────────── Texture and sampler ─────────────
-// tkn.tknCreateTexturePtr(pTknGfx, textureFormat, width, height)
-static int luaCreateTexturePtr(lua_State *pLuaState)
+// The unsigned little-endian integer of byteCount bytes at bytes
+static uint32_t readLittleEndian(const unsigned char *bytes, uint32_t byteCount)
 {
-    uint32_t textureFormat = (uint32_t)luaL_checkinteger(pLuaState, 2);
-    uint32_t width = (uint32_t)luaL_checkinteger(pLuaState, 3);
-    uint32_t height = (uint32_t)luaL_checkinteger(pLuaState, 4);
-    lua_pushlightuserdata(pLuaState, tknCreateTexturePtr(lua_touserdata(pLuaState, 1), textureFormat, width, height));
-    return 1;
+    uint32_t value = 0;
+    for (uint32_t byteIndex = 0; byteIndex < byteCount; byteIndex++)
+    {
+        value |= (uint32_t)bytes[byteIndex] << (8 * byteIndex);
+    }
+    return value;
+}
+
+// tkn.tknCreateTexturePtrWithPath(pTknGfx, pathPrefix): pTexture, width, height. As Tickernel main's
+// tknCreateImagePtrWithPath, from the file the build compressed res/textures/<name>.* to (CMakeLists.txt), pathPrefix
+// being the path without its extension: <pathPrefix>.astc, ASTC 4x4, where the GPU has it, else <pathPrefix>.dds, BC7.
+// The texture is of whole 4 x 4 blocks, the image at its top left; width and height are the texture's.
+static int luaCreateTexturePtrWithPath(lua_State *pLuaState)
+{
+    void *pTknGfx = lua_touserdata(pLuaState, 1);
+    const char *pathPrefix = luaL_checkstring(pLuaState, 2);
+    bool isAstc = tknIsTextureFormatSupported(pTknGfx, TKN_TEXTURE_FORMAT_ASTC_4X4_UNORM);
+    const char *path = lua_pushfstring(pLuaState, "%s.%s", pathPrefix, isAstc ? "astc" : "dds");
+#ifdef __EMSCRIPTEN__
+    // The Web preloads not the textures, of which it downloads that one format, path being its URL from the page
+    if (0 != emscripten_wget(path, path))
+    {
+        return luaL_error(pLuaState, "Cannot download %s", path);
+    }
+#endif
+    FILE *pFile = fopen(path, "rb");
+    if (NULL == pFile)
+    {
+        return luaL_error(pLuaState, "Cannot open %s", path);
+    }
+    fseek(pFile, 0, SEEK_END);
+    long fileSize = ftell(pFile);
+    fseek(pFile, 0, SEEK_SET);
+    unsigned char *file = malloc((size_t)fileSize);
+    size_t readSize = fread(file, 1, (size_t)fileSize, pFile);
+    fclose(pFile);
+#ifdef __EMSCRIPTEN__
+    remove(path); // Out of the memory of the file system, once read
+#endif
+
+    uint32_t textureFormat;
+    uint32_t blocksOffset;
+    uint32_t imageWidth = 0;
+    uint32_t imageHeight = 0;
+    bool isValid;
+    if (isAstc)
+    {
+        // The .astc header: the magic, the block's and then the image's width, height and depth in texels, 3 bytes each
+        textureFormat = TKN_TEXTURE_FORMAT_ASTC_4X4_UNORM;
+        blocksOffset = 16;
+        isValid = readSize >= blocksOffset && 0x5CA1AB13 == readLittleEndian(file, 4) && 4 == file[4] && 4 == file[5] && 1 == file[6] && 1 == readLittleEndian(file + 13, 3);
+        if (isValid)
+        {
+            imageWidth = readLittleEndian(file + 7, 3);
+            imageHeight = readLittleEndian(file + 10, 3);
+        }
+    }
+    else
+    {
+        // "DDS ", then DDS_HEADER, its height and width at bytes 12 and 16 of the file, then DDS_HEADER_DXT10, its
+        // dxgiFormat at byte 128: 98 is DXGI_FORMAT_BC7_UNORM
+        textureFormat = TKN_TEXTURE_FORMAT_BC7_RGBA_UNORM;
+        blocksOffset = 148;
+        isValid = readSize >= blocksOffset && 0 == memcmp(file, "DDS ", 4) && 0 == memcmp(file + 84, "DX10", 4) && 98 == readLittleEndian(file + 128, 4);
+        if (isValid)
+        {
+            imageHeight = readLittleEndian(file + 12, 4);
+            imageWidth = readLittleEndian(file + 16, 4);
+        }
+    }
+    uint32_t width = (imageWidth + 3) / 4 * 4;
+    uint32_t height = (imageHeight + 3) / 4 * 4;
+    uint32_t size = width / 4 * (height / 4) * 16;
+    if (!isValid || readSize - blocksOffset != size)
+    {
+        free(file);
+        return luaL_error(pLuaState, "%s is not a 2D image of %s", path, isAstc ? "ASTC 4x4" : "BC7");
+    }
+    void *pTexture = tknCreateTexturePtr(pTknGfx, textureFormat, width, height);
+    tknUpdateTexturePtr(pTknGfx, pTexture, 0, 0, width, height, file + blocksOffset, size);
+    free(file);
+    lua_pushlightuserdata(pLuaState, pTexture);
+    lua_pushinteger(pLuaState, width);
+    lua_pushinteger(pLuaState, height);
+    return 3;
 }
 
 static int luaDestroyTexturePtr(lua_State *pLuaState)
 {
     tknDestroyTexturePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
-    return 0;
-}
-
-// tkn.tknUpdateTexturePtr(pTknGfx, pTexture, x, y, width, height, data): data is the texels, a binary string row by row
-static int luaUpdateTexturePtr(lua_State *pLuaState)
-{
-    uint32_t x = (uint32_t)luaL_checkinteger(pLuaState, 3);
-    uint32_t y = (uint32_t)luaL_checkinteger(pLuaState, 4);
-    uint32_t width = (uint32_t)luaL_checkinteger(pLuaState, 5);
-    uint32_t height = (uint32_t)luaL_checkinteger(pLuaState, 6);
-    size_t size;
-    const char *data = luaL_checklstring(pLuaState, 7, &size);
-    tknUpdateTexturePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), x, y, width, height, data, (uint32_t)size);
     return 0;
 }
 
@@ -178,7 +267,8 @@ static double *pushValues(lua_State *pLuaState, int fieldsIndex, int dataIndex, 
                 {
                     lua_pushvalue(pLuaState, fieldValuesIndex);
                 }
-                values[elementIndex * valueCount + firstValue + componentIndex] = luaL_checknumber(pLuaState, -1);
+                // An integer as itself: lua_Number may be a float (LUA_32BITS), which would round a u32 as 0xCCFFFFFF
+                values[elementIndex * valueCount + firstValue + componentIndex] = lua_isinteger(pLuaState, -1) ? (double)lua_tointeger(pLuaState, -1) : (double)luaL_checknumber(pLuaState, -1);
                 lua_pop(pLuaState, 1);
             }
         }
@@ -438,9 +528,9 @@ static void getFieldBlendComponent(lua_State *pLuaState, int tableIndex, const c
 }
 
 // tkn.tknCreatePipelinePtr(pTknGfx, {pShader, vertexEntryPoint, fragmentEntryPoint, pVertexFormat = nil, pInstanceFormat = nil,
-//     bindGroupLayoutPtrs, colorTargets = {{pAttachment, blend = nil}, ...}, cullMode, pDepthAttachment = nil, depthWriteEnabled,
-//     depthCompareFunction}): a blend is {color = {operation, srcFactor, dstFactor}, alpha = {...}}, as WebGPU's GPUBlendState;
-//     the depth fields are only read with a depth attachment
+//     bindGroupLayoutPtrs, colorTargets = {{pAttachment, blend = nil}, ...}, cullMode, pDepthStencilAttachment = nil,
+//     depthWriteEnabled = false, depthCompareFunction = ALWAYS, stencilCompareFunction = ALWAYS, stencilPassOperation = KEEP}):
+//     a blend is {color = {operation, srcFactor, dstFactor}, alpha = {...}}, as WebGPU's GPUBlendState
 static int luaCreatePipelinePtr(lua_State *pLuaState)
 {
     luaL_checktype(pLuaState, 2, LUA_TTABLE);
@@ -478,16 +568,9 @@ static int luaCreatePipelinePtr(lua_State *pLuaState)
         lua_pop(pLuaState, 2); // The blend and the target
     }
     lua_pop(pLuaState, 1); // colorTargets
-    void *pDepthAttachment = getFieldPointer(pLuaState, 2, "pDepthAttachment");
-    bool depthWriteEnabled = false;
-    uint32_t depthCompareFunction = 0;
-    if (NULL != pDepthAttachment)
-    {
-        lua_getfield(pLuaState, 2, "depthWriteEnabled");
-        depthWriteEnabled = lua_toboolean(pLuaState, -1);
-        lua_pop(pLuaState, 1);
-        depthCompareFunction = (uint32_t)checkFieldInteger(pLuaState, 2, "depthCompareFunction");
-    }
+    lua_getfield(pLuaState, 2, "depthWriteEnabled");
+    bool depthWriteEnabled = lua_toboolean(pLuaState, -1);
+    lua_pop(pLuaState, 1);
     void *pPipeline = tknCreatePipelinePtr(lua_touserdata(pLuaState, 1),
                                            getFieldPointer(pLuaState, 2, "pShader"),
                                            checkFieldString(pLuaState, 2, "vertexEntryPoint"),
@@ -496,7 +579,10 @@ static int luaCreatePipelinePtr(lua_State *pLuaState)
                                            bindGroupLayoutCount, bindGroupLayoutPtrs,
                                            colorAttachmentCount, colorAttachmentPtrs, blendEnableds, blends,
                                            (uint32_t)checkFieldInteger(pLuaState, 2, "cullMode"),
-                                           pDepthAttachment, depthWriteEnabled, depthCompareFunction);
+                                           getFieldPointer(pLuaState, 2, "pDepthStencilAttachment"), depthWriteEnabled,
+                                           (uint32_t)optFieldInteger(pLuaState, 2, "depthCompareFunction", TKN_COMPARE_FUNCTION_ALWAYS),
+                                           (uint32_t)optFieldInteger(pLuaState, 2, "stencilCompareFunction", TKN_COMPARE_FUNCTION_ALWAYS),
+                                           (uint32_t)optFieldInteger(pLuaState, 2, "stencilPassOperation", TKN_STENCIL_OPERATION_KEEP));
     lua_pushlightuserdata(pLuaState, pPipeline);
     return 1;
 }
@@ -509,8 +595,8 @@ static int luaDestroyPipelinePtr(lua_State *pLuaState)
 
 // ───────────── Command recording ─────────────
 // tkn.tknBeginRenderPassPtr(pTknGfx, {colorAttachments = {{pAttachment, loadOp, storeOp, clearColor = {r, g, b, a}}, ...},
-//     pDepthAttachment = nil, depthLoadOp, depthStoreOp, depthClearValue}): clearColor is only read with TKN_LOAD_OP_CLEAR,
-//     as WebGPU's clearValue, and the depth fields only with a depth attachment
+//     pDepthStencilAttachment = nil, depthLoadOp = LOAD, depthStoreOp = STORE, depthClearValue = 0, stencilLoadOp = LOAD,
+//     stencilStoreOp = STORE, stencilClearValue = 0}): clearColor is only read with TKN_LOAD_OP_CLEAR, as WebGPU's clearValue
 static int luaBeginRenderPassPtr(lua_State *pLuaState)
 {
     luaL_checktype(pLuaState, 2, LUA_TTABLE);
@@ -542,21 +628,18 @@ static int luaBeginRenderPassPtr(lua_State *pLuaState)
         lua_pop(pLuaState, 1); // The attachment table
     }
     lua_pop(pLuaState, 1); // colorAttachments
-    void *pDepthAttachment = getFieldPointer(pLuaState, 2, "pDepthAttachment");
-    uint32_t depthLoadOp = 0;
-    uint32_t depthStoreOp = 0;
-    float depthClearValue = 0.0f;
-    if (NULL != pDepthAttachment)
-    {
-        depthLoadOp = (uint32_t)checkFieldInteger(pLuaState, 2, "depthLoadOp");
-        depthStoreOp = (uint32_t)checkFieldInteger(pLuaState, 2, "depthStoreOp");
-        lua_getfield(pLuaState, 2, "depthClearValue");
-        depthClearValue = (float)luaL_checknumber(pLuaState, -1);
-        lua_pop(pLuaState, 1);
-    }
+    lua_getfield(pLuaState, 2, "depthClearValue");
+    float depthClearValue = (float)luaL_optnumber(pLuaState, -1, 0.0);
+    lua_pop(pLuaState, 1);
     tknBeginRenderPassPtr(lua_touserdata(pLuaState, 1),
                           colorAttachmentCount, colorAttachmentPtrs, colorLoadOps, colorStoreOps, clearColors,
-                          pDepthAttachment, depthLoadOp, depthStoreOp, depthClearValue);
+                          getFieldPointer(pLuaState, 2, "pDepthStencilAttachment"),
+                          (uint32_t)optFieldInteger(pLuaState, 2, "depthLoadOp", TKN_LOAD_OP_LOAD),
+                          (uint32_t)optFieldInteger(pLuaState, 2, "depthStoreOp", TKN_STORE_OP_STORE),
+                          depthClearValue,
+                          (uint32_t)optFieldInteger(pLuaState, 2, "stencilLoadOp", TKN_LOAD_OP_LOAD),
+                          (uint32_t)optFieldInteger(pLuaState, 2, "stencilStoreOp", TKN_STORE_OP_STORE),
+                          (uint32_t)optFieldInteger(pLuaState, 2, "stencilClearValue", 0));
     return 0;
 }
 
@@ -569,6 +652,99 @@ static int luaEndRenderPassPtr(lua_State *pLuaState)
 static int luaSetPipelinePtr(lua_State *pLuaState)
 {
     tknSetPipelinePtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
+    return 0;
+}
+
+// ───────────── Fonts ─────────────
+static int luaCreateFontLibraryPtr(lua_State *pLuaState)
+{
+    lua_pushlightuserdata(pLuaState, createTknFontLibraryPtr());
+    return 1;
+}
+
+// tkn.tknDestroyFontLibraryPtr(pFontLibrary, pTknGfx): destroys its fonts too
+static int luaDestroyFontLibraryPtr(lua_State *pLuaState)
+{
+    destroyTknFontLibraryPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
+    return 0;
+}
+
+// tkn.tknCreateFontPtr(pFontLibrary, pTknGfx, fontPaths, fontSize, atlasLength, boldStrengths = nil) -> pFont, pTexture,
+//     maxAscender, minDescender: the glyphs of the first of fontPaths that has them, in pTexture, an R8 atlas of
+//     atlasLength x atlasLength; boldStrengths, in 26.6 pixels, one per font
+static int luaCreateFontPtr(lua_State *pLuaState)
+{
+    luaL_checktype(pLuaState, 3, LUA_TTABLE);
+    uint32_t fontPathCount = checkListLength(pLuaState, 3);
+    const char *fontPaths[TKN_MAX_ENTRY_COUNT];
+    FT_Pos boldStrengths[TKN_MAX_ENTRY_COUNT];
+    bool hasBoldStrengths = !lua_isnoneornil(pLuaState, 6);
+    for (uint32_t fontIndex = 0; fontIndex < fontPathCount; fontIndex++)
+    {
+        lua_rawgeti(pLuaState, 3, fontIndex + 1);
+        fontPaths[fontIndex] = luaL_checkstring(pLuaState, -1); // Valid while the table holds it
+        lua_pop(pLuaState, 1);
+        if (hasBoldStrengths)
+        {
+            lua_rawgeti(pLuaState, 6, fontIndex + 1);
+            boldStrengths[fontIndex] = (FT_Pos)luaL_checkinteger(pLuaState, -1);
+            lua_pop(pLuaState, 1);
+        }
+    }
+    TknFont *pTknFont = createTknFontPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), fontPathCount, fontPaths,
+                                         (uint32_t)luaL_checkinteger(pLuaState, 4), (uint32_t)luaL_checkinteger(pLuaState, 5),
+                                         hasBoldStrengths ? boldStrengths : NULL);
+    if (NULL == pTknFont)
+    {
+        return luaL_error(pLuaState, "Cannot load the fonts");
+    }
+    lua_pushlightuserdata(pLuaState, pTknFont);
+    lua_pushlightuserdata(pLuaState, pTknFont->pTexture);
+    lua_pushinteger(pLuaState, pTknFont->maxAscender);
+    lua_pushinteger(pLuaState, pTknFont->minDescender);
+    return 4;
+}
+
+// tkn.tknDestroyFontPtr(pFontLibrary, pFont, pTknGfx)
+static int luaDestroyFontPtr(lua_State *pLuaState)
+{
+    destroyTknFontPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), lua_touserdata(pLuaState, 3));
+    return 0;
+}
+
+// tkn.tknFlushFontPtr(pFont, pTknGfx): uploads the glyphs loaded since the last flush
+static int luaFlushFontPtr(lua_State *pLuaState)
+{
+    flushTknFontPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
+    return 0;
+}
+
+// tkn.tknLoadChar(pFont, unicode) -> pChar, hasLoaded, x, y, width, height, bearingX, bearingY, advance, or nil if no
+//     font renders it: hasLoaded false means it is new, to be flushed
+static int luaLoadChar(lua_State *pLuaState)
+{
+    bool hasLoaded;
+    TknChar *pTknChar = loadTknChar(lua_touserdata(pLuaState, 1), (uint32_t)luaL_checkinteger(pLuaState, 2), &hasLoaded);
+    if (NULL == pTknChar)
+    {
+        lua_pushnil(pLuaState);
+        return 1;
+    }
+    lua_pushlightuserdata(pLuaState, pTknChar);
+    lua_pushboolean(pLuaState, hasLoaded);
+    lua_pushinteger(pLuaState, pTknChar->x);
+    lua_pushinteger(pLuaState, pTknChar->y);
+    lua_pushinteger(pLuaState, pTknChar->width);
+    lua_pushinteger(pLuaState, pTknChar->height);
+    lua_pushinteger(pLuaState, pTknChar->bearingX);
+    lua_pushinteger(pLuaState, pTknChar->bearingY);
+    lua_pushinteger(pLuaState, pTknChar->advance);
+    return 9;
+}
+
+static int luaSetStencilReferencePtr(lua_State *pLuaState)
+{
+    tknSetStencilReferencePtr(lua_touserdata(pLuaState, 1), (uint32_t)luaL_checkinteger(pLuaState, 2));
     return 0;
 }
 
@@ -598,9 +774,8 @@ void tknRegisterLuaBindings(lua_State *pLuaState)
         {"tknGetSwapchainAttachmentPtr", luaGetSwapchainAttachmentPtr},
         {"tknCreateAttachmentPtr", luaCreateAttachmentPtr},
         {"tknDestroyAttachmentPtr", luaDestroyAttachmentPtr},
-        {"tknCreateTexturePtr", luaCreateTexturePtr},
+        {"tknCreateTexturePtrWithPath", luaCreateTexturePtrWithPath},
         {"tknDestroyTexturePtr", luaDestroyTexturePtr},
-        {"tknUpdateTexturePtr", luaUpdateTexturePtr},
         {"tknCreateSamplerPtr", luaCreateSamplerPtr},
         {"tknDestroySamplerPtr", luaDestroySamplerPtr},
         {"tknCreateFormatPtr", luaCreateFormatPtr},
@@ -626,6 +801,13 @@ void tknRegisterLuaBindings(lua_State *pLuaState)
         {"tknBeginRenderPassPtr", luaBeginRenderPassPtr},
         {"tknEndRenderPassPtr", luaEndRenderPassPtr},
         {"tknSetPipelinePtr", luaSetPipelinePtr},
+        {"tknSetStencilReferencePtr", luaSetStencilReferencePtr},
+        {"tknCreateFontLibraryPtr", luaCreateFontLibraryPtr},
+        {"tknDestroyFontLibraryPtr", luaDestroyFontLibraryPtr},
+        {"tknCreateFontPtr", luaCreateFontPtr},
+        {"tknDestroyFontPtr", luaDestroyFontPtr},
+        {"tknFlushFontPtr", luaFlushFontPtr},
+        {"tknLoadChar", luaLoadChar},
         {"tknSetBindGroupPtr", luaSetBindGroupPtr},
         {"tknDrawPtr", luaDrawPtr},
         {"tknDrawMeshPtr", luaDrawMeshPtr},
