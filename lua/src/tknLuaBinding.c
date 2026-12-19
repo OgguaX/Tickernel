@@ -9,7 +9,6 @@
 #include "tknLuaBinding.h"
 #include "lauxlib.h"
 #include "tknGfx.h"
-#include "tknFont.h"
 
 #define TKN_MAX_ENTRY_COUNT 16
 #define TKN_LOAD_OP_LOAD 0 // tkn.TKN_LOAD_OP_LOAD of tknConstants.lua
@@ -658,14 +657,14 @@ static int luaSetPipelinePtr(lua_State *pLuaState)
 // ───────────── Fonts ─────────────
 static int luaCreateFontLibraryPtr(lua_State *pLuaState)
 {
-    lua_pushlightuserdata(pLuaState, createTknFontLibraryPtr());
+    lua_pushlightuserdata(pLuaState, tknCreateFontLibraryPtr());
     return 1;
 }
 
 // tkn.tknDestroyFontLibraryPtr(pFontLibrary, pTknGfx): destroys its fonts too
 static int luaDestroyFontLibraryPtr(lua_State *pLuaState)
 {
-    destroyTknFontLibraryPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
+    tknDestroyFontLibraryPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
     return 0;
 }
 
@@ -677,7 +676,7 @@ static int luaCreateFontPtr(lua_State *pLuaState)
     luaL_checktype(pLuaState, 3, LUA_TTABLE);
     uint32_t fontPathCount = checkListLength(pLuaState, 3);
     const char *fontPaths[TKN_MAX_ENTRY_COUNT];
-    FT_Pos boldStrengths[TKN_MAX_ENTRY_COUNT];
+    int32_t boldStrengths[TKN_MAX_ENTRY_COUNT];
     bool hasBoldStrengths = !lua_isnoneornil(pLuaState, 6);
     for (uint32_t fontIndex = 0; fontIndex < fontPathCount; fontIndex++)
     {
@@ -687,59 +686,62 @@ static int luaCreateFontPtr(lua_State *pLuaState)
         if (hasBoldStrengths)
         {
             lua_rawgeti(pLuaState, 6, fontIndex + 1);
-            boldStrengths[fontIndex] = (FT_Pos)luaL_checkinteger(pLuaState, -1);
+            boldStrengths[fontIndex] = (int32_t)luaL_checkinteger(pLuaState, -1);
             lua_pop(pLuaState, 1);
         }
     }
-    TknFont *pTknFont = createTknFontPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), fontPathCount, fontPaths,
-                                         (uint32_t)luaL_checkinteger(pLuaState, 4), (uint32_t)luaL_checkinteger(pLuaState, 5),
-                                         hasBoldStrengths ? boldStrengths : NULL);
-    if (NULL == pTknFont)
+    void *pTexture;
+    int32_t maxAscender;
+    int32_t minDescender;
+    void *pFont = tknCreateFontPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), fontPathCount, fontPaths,
+                                   (uint32_t)luaL_checkinteger(pLuaState, 4), (uint32_t)luaL_checkinteger(pLuaState, 5),
+                                   hasBoldStrengths ? boldStrengths : NULL, &pTexture, &maxAscender, &minDescender);
+    if (NULL == pFont)
     {
         return luaL_error(pLuaState, "Cannot load the fonts");
     }
-    lua_pushlightuserdata(pLuaState, pTknFont);
-    lua_pushlightuserdata(pLuaState, pTknFont->pTexture);
-    lua_pushinteger(pLuaState, pTknFont->maxAscender);
-    lua_pushinteger(pLuaState, pTknFont->minDescender);
+    lua_pushlightuserdata(pLuaState, pFont);
+    lua_pushlightuserdata(pLuaState, pTexture);
+    lua_pushinteger(pLuaState, maxAscender);
+    lua_pushinteger(pLuaState, minDescender);
     return 4;
 }
 
 // tkn.tknDestroyFontPtr(pFontLibrary, pFont, pTknGfx)
 static int luaDestroyFontPtr(lua_State *pLuaState)
 {
-    destroyTknFontPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), lua_touserdata(pLuaState, 3));
+    tknDestroyFontPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2), lua_touserdata(pLuaState, 3));
     return 0;
 }
 
 // tkn.tknFlushFontPtr(pFont, pTknGfx): uploads the glyphs loaded since the last flush
 static int luaFlushFontPtr(lua_State *pLuaState)
 {
-    flushTknFontPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
+    tknFlushFontPtr(lua_touserdata(pLuaState, 1), lua_touserdata(pLuaState, 2));
     return 0;
 }
 
-// tkn.tknLoadChar(pFont, unicode) -> pChar, hasLoaded, x, y, width, height, bearingX, bearingY, advance, or nil if no
-//     font renders it: hasLoaded false means it is new, to be flushed
+// tkn.tknLoadChar(pFont, unicode) -> hasLoaded, x, y, width, height, bearingX, bearingY, advance, or nil if no font
+//     renders it: hasLoaded false means it is new, to be flushed
 static int luaLoadChar(lua_State *pLuaState)
 {
     bool hasLoaded;
-    TknChar *pTknChar = loadTknChar(lua_touserdata(pLuaState, 1), (uint32_t)luaL_checkinteger(pLuaState, 2), &hasLoaded);
-    if (NULL == pTknChar)
+    uint32_t x, y, width, height, advance;
+    int32_t bearingX, bearingY;
+    if (!tknLoadCharPtr(lua_touserdata(pLuaState, 1), (uint32_t)luaL_checkinteger(pLuaState, 2), &hasLoaded, &x, &y, &width, &height, &bearingX, &bearingY, &advance))
     {
         lua_pushnil(pLuaState);
         return 1;
     }
-    lua_pushlightuserdata(pLuaState, pTknChar);
     lua_pushboolean(pLuaState, hasLoaded);
-    lua_pushinteger(pLuaState, pTknChar->x);
-    lua_pushinteger(pLuaState, pTknChar->y);
-    lua_pushinteger(pLuaState, pTknChar->width);
-    lua_pushinteger(pLuaState, pTknChar->height);
-    lua_pushinteger(pLuaState, pTknChar->bearingX);
-    lua_pushinteger(pLuaState, pTknChar->bearingY);
-    lua_pushinteger(pLuaState, pTknChar->advance);
-    return 9;
+    lua_pushinteger(pLuaState, x);
+    lua_pushinteger(pLuaState, y);
+    lua_pushinteger(pLuaState, width);
+    lua_pushinteger(pLuaState, height);
+    lua_pushinteger(pLuaState, bearingX);
+    lua_pushinteger(pLuaState, bearingY);
+    lua_pushinteger(pLuaState, advance);
+    return 8;
 }
 
 static int luaSetStencilReferencePtr(lua_State *pLuaState)

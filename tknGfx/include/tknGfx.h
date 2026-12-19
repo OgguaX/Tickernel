@@ -24,6 +24,20 @@ void tknDestroyTexturePtr(void *pTknGfx, void *pTexture);
 // compressed format, the rectangle is of whole blocks and data its blocks, row by row
 void tknUpdateTexturePtr(void *pTknGfx, void *pTexture, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void *data, uint32_t size);
 
+// Fonts (FreeType, in C on every platform): a font's glyphs come from the first of its font files that has them, rendered
+// into its texture, an R8 atlas of atlasLength x atlasLength, as they are first loaded. A library destroys its fonts.
+void *tknCreateFontLibraryPtr(void);
+void tknDestroyFontLibraryPtr(void *pFontLibrary, void *pTknGfx);
+// NULL if a font file cannot be read. boldStrengths, NULL for none, are in 26.6 pixels, one per font file. The ascender
+// and descender, in pixels, are those of all the font files.
+void *tknCreateFontPtr(void *pFontLibrary, void *pTknGfx, uint32_t fontPathCount, const char *const *fontPaths, uint32_t fontSize, uint32_t atlasLength, const int32_t *boldStrengths, void **ppTexture, int32_t *pMaxAscender, int32_t *pMinDescender);
+void tknDestroyFontPtr(void *pFontLibrary, void *pFont, void *pTknGfx);
+// The glyph of unicode, in pixels: its texels at x, y in the atlas and its metrics. *pHasLoaded false means it is new in
+// the atlas, to be flushed. False if no font renders it or the atlas is full.
+bool tknLoadCharPtr(void *pFont, uint32_t unicode, bool *pHasLoaded, uint32_t *pX, uint32_t *pY, uint32_t *pWidth, uint32_t *pHeight, int32_t *pBearingX, int32_t *pBearingY, uint32_t *pAdvance);
+// Uploads the glyphs loaded since the last flush
+void tknFlushFontPtr(void *pFont, void *pTknGfx);
+
 // magFilter and minFilter are TKN_FILTER_*, addressModeU and addressModeV TKN_ADDRESS_MODE_*; textures have no mipmaps
 void *tknCreateSamplerPtr(void *pTknGfx, uint32_t magFilter, uint32_t minFilter, uint32_t addressModeU, uint32_t addressModeV);
 void tknDestroySamplerPtr(void *pTknGfx, void *pSampler);

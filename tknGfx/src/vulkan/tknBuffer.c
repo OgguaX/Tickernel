@@ -20,19 +20,17 @@ void tknCreateBuffer(TknGfx *pGfx, VkDeviceSize size, VkBufferUsageFlags vkBuffe
     tknAssertVkResult(vkBindBufferMemory(pGfx->vkDevice, *pVkBuffer, *pVkDeviceMemory, 0));
 }
 
-// Replaces the buffer by an empty one of at least size bytes and twice its capacity: draws recorded before keep the old
-// one, which stays mapped until it is destroyed once no submitted frame can use it (tknDestroyRetiredBuffers).
+// Replaces the buffer by an empty one of at least size bytes and twice its capacity: draws and uploads recorded before
+// keep the old one, which stays mapped until it is destroyed once no submitted work can use it (tknDestroyRetiredBuffers).
 void tknGrowBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBufferUsageFlags, bool hostVisible, VkDeviceSize size)
 {
     if (VK_NULL_HANDLE != pTknBuffer->vkBuffer)
     {
-        TknRetiredBuffer *pTknRetiredBuffer = tknMalloc(sizeof(TknRetiredBuffer));
-        *pTknRetiredBuffer = (TknRetiredBuffer){
+        TknRetiredBuffer tknRetiredBuffer = {
             .vkBuffer = pTknBuffer->vkBuffer,
             .vkDeviceMemory = pTknBuffer->vkDeviceMemory,
-            .pNextRetiredBuffer = pGfx->pFirstRetiredBuffer,
         };
-        pGfx->pFirstRetiredBuffer = pTknRetiredBuffer;
+        tknAddToDynamicArray(&pGfx->retiredBufferArray, &tknRetiredBuffer);
     }
     pTknBuffer->capacity = size > pTknBuffer->capacity * 2 ? size : pTknBuffer->capacity * 2;
     if (hostVisible)
@@ -47,8 +45,9 @@ void tknGrowBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBuf
 }
 
 // WebGPU's writeBuffer into a device-local buffer, which grows to fit: the data is seen by the work submitted after
-// this call, the frame being recorded included. A submitted frame may still read the buffer, so it is waited for
-// first; while a frame is recorded nothing is in flight and the wait returns at once.
+// this call, the frame being recorded included, as the copy is an upload (tknGetUploadCommandBuffer). A submitted
+// frame may still read the buffer, so it is waited for first; while a frame is recorded nothing is in flight and the
+// wait returns at once.
 void tknWriteBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBufferUsageFlags, const void *data, VkDeviceSize size)
 {
     if (0 == size)
@@ -60,24 +59,36 @@ void tknWriteBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer, VkBufferUsageFlags vkBu
         tknGrowBuffer(pGfx, pTknBuffer, vkBufferUsageFlags, false, size);
     }
     tknWaitForFrame(pGfx);
-    memcpy(tknGetStagingData(pGfx, size), data, (size_t)size);
-    VkCommandBuffer vkCommandBuffer = tknBeginSingleTimeCommands(pGfx);
+    VkDeviceSize stagingOffset;
+    memcpy(tknAllocateStaging(pGfx, size, &stagingOffset), data, (size_t)size);
+    VkCommandBuffer vkCommandBuffer = tknGetUploadCommandBuffer(pGfx);
+    // After the uploads recorded before, which may write the same buffer
+    VkMemoryBarrier vkMemoryBarrier = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+    };
+    vkCmdPipelineBarrier(vkCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &vkMemoryBarrier, 0, NULL, 0, NULL);
     VkBufferCopy vkBufferCopy = {
+        .srcOffset = stagingOffset,
         .size = size,
     };
     vkCmdCopyBuffer(vkCommandBuffer, pGfx->stagingBuffer.vkBuffer, pTknBuffer->vkBuffer, 1, &vkBufferCopy);
-    tknEndSingleTimeCommands(pGfx, vkCommandBuffer);
 }
 
-// The staging buffer's mapped memory, grown to at least size bytes. Each copy from it is waited for
-// (tknEndSingleTimeCommands), so it is free again once the copy is recorded and submitted.
-void *tknGetStagingData(TknGfx *pGfx, VkDeviceSize size)
+// size bytes of the staging buffer for an upload, at *pOffset: a multiple of 16, as copies to block-compressed textures
+// need. The staging buffer grows when full: the uploads recorded keep reading the one it replaces (tknGrowBuffer).
+void *tknAllocateStaging(TknGfx *pGfx, VkDeviceSize size, VkDeviceSize *pOffset)
 {
-    if (size > pGfx->stagingBuffer.capacity)
+    VkDeviceSize offset = (pGfx->stagingOffset + 15) & ~(VkDeviceSize)15;
+    if (offset + size > pGfx->stagingBuffer.capacity)
     {
         tknGrowBuffer(pGfx, &pGfx->stagingBuffer, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, size);
+        offset = 0;
     }
-    return pGfx->stagingBuffer.pMappedData;
+    pGfx->stagingOffset = offset + size;
+    *pOffset = offset;
+    return (uint8_t *)pGfx->stagingBuffer.pMappedData + offset;
 }
 
 // No submitted frame may use the buffer any more
@@ -87,15 +98,14 @@ void tknDestroyBuffer(TknGfx *pGfx, TknBuffer *pTknBuffer)
     vkFreeMemory(pGfx->vkDevice, pTknBuffer->vkDeviceMemory, NULL);
 }
 
-// Called once the submitted frame is done and before the next is recorded: no frame can draw with a retired buffer then
+// Called once the submitted work is done and before more is recorded: none can use a retired buffer then
 void tknDestroyRetiredBuffers(TknGfx *pGfx)
 {
-    while (NULL != pGfx->pFirstRetiredBuffer)
+    for (uint32_t retiredBufferIndex = 0; retiredBufferIndex < pGfx->retiredBufferArray.count; retiredBufferIndex++)
     {
-        TknRetiredBuffer *pTknRetiredBuffer = pGfx->pFirstRetiredBuffer;
-        pGfx->pFirstRetiredBuffer = pTknRetiredBuffer->pNextRetiredBuffer;
+        TknRetiredBuffer *pTknRetiredBuffer = tknGetFromDynamicArray(&pGfx->retiredBufferArray, retiredBufferIndex);
         vkDestroyBuffer(pGfx->vkDevice, pTknRetiredBuffer->vkBuffer, NULL);
         vkFreeMemory(pGfx->vkDevice, pTknRetiredBuffer->vkDeviceMemory, NULL);
-        tknFree(pTknRetiredBuffer);
     }
+    tknClearDynamicArray(&pGfx->retiredBufferArray);
 }

@@ -1,4 +1,4 @@
-#include "tknGfxInternal.h"
+#include "tknCore.h"
 
 // Pointers are aligned: their low bits carry no information
 static uint32_t tknGetHashSetIndex(uint32_t capacity, void *pointer)

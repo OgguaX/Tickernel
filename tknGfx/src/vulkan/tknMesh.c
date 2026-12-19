@@ -14,7 +14,7 @@ void tknDestroyMeshPtr(void *pTknGfx, void *pMesh)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     TknMesh *pTknMesh = (TknMesh *)pMesh;
-    tknWaitForFrame(pGfx);
+    tknWaitForGpu(pGfx);
     tknDestroyBuffer(pGfx, &pTknMesh->vertexBuffer);
     tknDestroyBuffer(pGfx, &pTknMesh->indexBuffer);
     tknFree(pTknMesh);

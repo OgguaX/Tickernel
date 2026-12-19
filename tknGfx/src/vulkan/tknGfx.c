@@ -1,39 +1,8 @@
-#include <stdarg.h>
 #include "tknGfxInternal.h"
-
-void tknAssert(bool condition, const char *format, ...)
-{
-    if (!condition)
-    {
-        va_list args;
-        va_start(args, format);
-        fprintf(stderr, "tknGfx: ");
-        vfprintf(stderr, format, args);
-        fprintf(stderr, "\n");
-        va_end(args);
-        abort();
-    }
-}
 
 void tknAssertVkResult(VkResult vkResult)
 {
     tknAssert(VK_SUCCESS == vkResult, "Vulkan error: %d", vkResult);
-}
-
-// Every allocation goes through these, so a custom allocator can replace them in one place
-void *tknMalloc(size_t size)
-{
-    return malloc(size);
-}
-
-void *tknCalloc(size_t count, size_t size)
-{
-    return calloc(count, size);
-}
-
-void tknFree(void *pointer)
-{
-    free(pointer);
 }
 
 uint32_t tknGetMemoryTypeIndex(TknGfx *pGfx, uint32_t memoryTypeBits, VkMemoryPropertyFlags vkMemoryPropertyFlags)
@@ -51,40 +20,66 @@ uint32_t tknGetMemoryTypeIndex(TknGfx *pGfx, uint32_t memoryTypeBits, VkMemoryPr
     return UINT32_MAX;
 }
 
-VkCommandBuffer tknBeginSingleTimeCommands(TknGfx *pGfx)
+// The upload command buffer, begun if it is not being recorded: called any number of times, the uploads go one after the
+// other into it. Uploads come before the first frame or while one is recorded: then no submitted frame executes it.
+VkCommandBuffer tknGetUploadCommandBuffer(TknGfx *pGfx)
 {
-    VkCommandBufferAllocateInfo vkCommandBufferAllocateInfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-        .commandPool = pGfx->vkCommandPool,
-        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-        .commandBufferCount = 1,
-    };
-    VkCommandBuffer vkCommandBuffer;
-    tknAssertVkResult(vkAllocateCommandBuffers(pGfx->vkDevice, &vkCommandBufferAllocateInfo, &vkCommandBuffer));
-    VkCommandBufferBeginInfo vkCommandBufferBeginInfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-    };
-    tknAssertVkResult(vkBeginCommandBuffer(vkCommandBuffer, &vkCommandBufferBeginInfo));
-    return vkCommandBuffer;
+    if (!pGfx->uploadRecording)
+    {
+        VkCommandBufferBeginInfo vkCommandBufferBeginInfo = {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+        };
+        tknAssertVkResult(vkBeginCommandBuffer(pGfx->uploadVkCommandBuffer, &vkCommandBufferBeginInfo));
+        pGfx->uploadRecording = true;
+    }
+    return pGfx->uploadVkCommandBuffer;
 }
 
-void tknEndSingleTimeCommands(TknGfx *pGfx, VkCommandBuffer vkCommandBuffer)
+// Ends the uploads: what they wrote is seen by the vertex input and the shaders of the work submitted after them. The
+// textures they wrote are in the sampled layout already (tknTransitionAttachment).
+void tknEndUploads(TknGfx *pGfx)
 {
-    tknAssertVkResult(vkEndCommandBuffer(vkCommandBuffer));
+    VkMemoryBarrier vkMemoryBarrier = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_SHADER_READ_BIT,
+    };
+    vkCmdPipelineBarrier(pGfx->uploadVkCommandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                         0, 1, &vkMemoryBarrier, 0, NULL, 0, NULL);
+    tknAssertVkResult(vkEndCommandBuffer(pGfx->uploadVkCommandBuffer));
+    pGfx->uploadRecording = false;
+}
+
+// Submits the uploads recorded and waits for them: before what they use is destroyed, and when no frame will submit
+// them first. The staging buffer is free again then.
+void tknFlushUploads(TknGfx *pGfx)
+{
+    if (!pGfx->uploadRecording)
+    {
+        return;
+    }
+    tknEndUploads(pGfx);
     VkSubmitInfo submitInfo = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .commandBufferCount = 1,
-        .pCommandBuffers = &vkCommandBuffer,
+        .pCommandBuffers = &pGfx->uploadVkCommandBuffer,
     };
     tknAssertVkResult(vkQueueSubmit(pGfx->vkQueue, 1, &submitInfo, VK_NULL_HANDLE));
     tknAssertVkResult(vkQueueWaitIdle(pGfx->vkQueue));
-    vkFreeCommandBuffers(pGfx->vkDevice, pGfx->vkCommandPool, 1, &vkCommandBuffer);
+    pGfx->stagingOffset = 0;
 }
 
 void tknWaitForFrame(TknGfx *pGfx)
 {
     tknAssertVkResult(vkWaitForFences(pGfx->vkDevice, 1, &pGfx->frameFence, VK_TRUE, UINT64_MAX));
+}
+
+void tknWaitForGpu(TknGfx *pGfx)
+{
+    tknWaitForFrame(pGfx);
+    tknFlushUploads(pGfx);
 }
 
 static uint32_t tknClamp(uint32_t value, uint32_t min, uint32_t max)
@@ -315,7 +310,9 @@ static void tknDestroySwapchain(TknGfx *pGfx)
 // Recreates the swapchain and every attachment at the new size, then rewrites the bind groups that pointed at the old images
 static void tknResize(TknGfx *pGfx, uint32_t width, uint32_t height)
 {
-    // Waits for the presentations too, which still wait on the render-finished semaphores
+    // Waits for the presentations too, which still wait on the render-finished semaphores, and for the uploads, which may
+    // clear an attachment about to be destroyed
+    tknFlushUploads(pGfx);
     tknAssertVkResult(vkDeviceWaitIdle(pGfx->vkDevice));
     tknDestroySwapchain(pGfx);
     tknCreateSwapchain(pGfx, width, height);
@@ -328,7 +325,8 @@ static void tknResize(TknGfx *pGfx, uint32_t width, uint32_t height)
             tknCreateAttachmentImage(pGfx, pTknAttachment, pGfx->vkExtent);
         }
     }
-    // Once every attachment is recreated: a bind group may sample several
+    // Once every attachment is recreated, each bind group once: one may sample several
+    TknHashSet bindGroupPtrHashSet = tknCreateHashSet();
     for (uint32_t attachmentNodeIndex = 0; attachmentNodeIndex < pGfx->attachmentPtrHashSet.capacity; attachmentNodeIndex++)
     {
         for (TknListNode *pAttachmentNode = pGfx->attachmentPtrHashSet.nodePtrs[attachmentNodeIndex]; NULL != pAttachmentNode; pAttachmentNode = pAttachmentNode->pNextNode)
@@ -338,11 +336,19 @@ static void tknResize(TknGfx *pGfx, uint32_t width, uint32_t height)
             {
                 for (TknListNode *pBindGroupNode = pBindGroupPtrHashSet->nodePtrs[bindGroupNodeIndex]; NULL != pBindGroupNode; pBindGroupNode = pBindGroupNode->pNextNode)
                 {
-                    tknWriteBindGroup(pGfx, (TknBindGroup *)pBindGroupNode->pointer);
+                    tknAddToHashSet(&bindGroupPtrHashSet, pBindGroupNode->pointer);
                 }
             }
         }
     }
+    for (uint32_t bindGroupNodeIndex = 0; bindGroupNodeIndex < bindGroupPtrHashSet.capacity; bindGroupNodeIndex++)
+    {
+        for (TknListNode *pBindGroupNode = bindGroupPtrHashSet.nodePtrs[bindGroupNodeIndex]; NULL != pBindGroupNode; pBindGroupNode = pBindGroupNode->pNextNode)
+        {
+            tknWriteBindGroup(pGfx, (TknBindGroup *)pBindGroupNode->pointer);
+        }
+    }
+    tknDestroyHashSet(bindGroupPtrHashSet);
     pGfx->swapchainOutOfDate = false;
 }
 
@@ -369,6 +375,8 @@ void *tknCreateGfxPtr(void *pPlatformContext)
         .commandBufferCount = 1,
     };
     tknAssertVkResult(vkAllocateCommandBuffers(pGfx->vkDevice, &vkCommandBufferAllocateInfo, &pGfx->vkCommandBuffer));
+    tknAssertVkResult(vkAllocateCommandBuffers(pGfx->vkDevice, &vkCommandBufferAllocateInfo, &pGfx->uploadVkCommandBuffer));
+    pGfx->retiredBufferArray = tknCreateDynamicArray(sizeof(TknRetiredBuffer), 8);
 
     VkSemaphoreCreateInfo vkSemaphoreCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
@@ -397,6 +405,7 @@ void tknDestroyGfxPtr(void *pTknGfx)
     TknGfx *pGfx = (TknGfx *)pTknGfx;
     tknAssertVkResult(vkDeviceWaitIdle(pGfx->vkDevice));
     tknDestroyRetiredBuffers(pGfx);
+    tknDestroyDynamicArray(pGfx->retiredBufferArray);
     tknDestroyBuffer(pGfx, &pGfx->stagingBuffer);
     tknDestroyUniformBuffer(pGfx, pGfx->pEmptyUniformBuffer);
     tknDestroySampler(pGfx, pGfx->pEmptySampler);
@@ -414,7 +423,10 @@ void tknDestroyGfxPtr(void *pTknGfx)
 void tknBeginFramePtr(void *pTknGfx, uint32_t width, uint32_t height)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
-    tknWaitForFrame(pGfx);
+    // The last frame is done, with the uploads it submitted; those recorded since, outside a frame, are done here too:
+    // then no submitted work uses a retired buffer or the staging buffer
+    tknWaitForGpu(pGfx);
+    pGfx->stagingOffset = 0;
     tknDestroyRetiredBuffers(pGfx);
     if (pGfx->swapchainOutOfDate || width != pGfx->vkExtent.width || height != pGfx->vkExtent.height)
     {
@@ -452,6 +464,15 @@ void tknEndFramePtr(void *pTknGfx)
     tknTransitionAttachment(pGfx->vkCommandBuffer, &pGfx->swapchainAttachment, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     tknAssertVkResult(vkEndCommandBuffer(pGfx->vkCommandBuffer));
 
+    // The uploads of the frame first: as WebGPU's writes, they are seen by the work submitted after them
+    uint32_t commandBufferCount = 0;
+    VkCommandBuffer vkCommandBuffers[2];
+    if (pGfx->uploadRecording)
+    {
+        tknEndUploads(pGfx);
+        vkCommandBuffers[commandBufferCount++] = pGfx->uploadVkCommandBuffer;
+    }
+    vkCommandBuffers[commandBufferCount++] = pGfx->vkCommandBuffer;
     VkSemaphore renderFinishedSemaphore = pGfx->renderFinishedSemaphores[pGfx->swapchainImageIndex];
     VkPipelineStageFlags waitDstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkSubmitInfo submitInfo = {
@@ -459,8 +480,8 @@ void tknEndFramePtr(void *pTknGfx)
         .waitSemaphoreCount = 1,
         .pWaitSemaphores = &pGfx->imageAvailableSemaphore,
         .pWaitDstStageMask = &waitDstStageMask,
-        .commandBufferCount = 1,
-        .pCommandBuffers = &pGfx->vkCommandBuffer,
+        .commandBufferCount = commandBufferCount,
+        .pCommandBuffers = vkCommandBuffers,
         .signalSemaphoreCount = 1,
         .pSignalSemaphores = &renderFinishedSemaphore,
     };

@@ -114,8 +114,8 @@ static void tknCreateImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExtent
     pTknAttachment->vkImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
-// Creates the image, cleared to zero like a new WebGPU texture, in the layout attachments keep between render passes:
-// ready to be sampled
+// Creates the image, cleared to zero like a new WebGPU texture by an upload, in the layout attachments keep between
+// render passes: ready to be sampled
 void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExtent2D vkExtent)
 {
     bool isDepth = VK_IMAGE_ASPECT_COLOR_BIT != pTknAttachment->vkImageAspectFlags; // Or stencil
@@ -127,7 +127,7 @@ void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExt
         .baseArrayLayer = 0,
         .layerCount = 1,
     };
-    VkCommandBuffer vkCommandBuffer = tknBeginSingleTimeCommands(pGfx);
+    VkCommandBuffer vkCommandBuffer = tknGetUploadCommandBuffer(pGfx);
     tknTransitionAttachment(vkCommandBuffer, pTknAttachment, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     if (isDepth)
     {
@@ -140,7 +140,6 @@ void tknCreateAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment, VkExt
         vkCmdClearColorImage(vkCommandBuffer, pTknAttachment->vkImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clearValue, 1, &subresourceRange);
     }
     tknTransitionAttachment(vkCommandBuffer, pTknAttachment, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    tknEndSingleTimeCommands(pGfx, vkCommandBuffer);
 }
 
 void tknDestroyAttachmentImage(TknGfx *pGfx, TknAttachment *pTknAttachment)
@@ -211,7 +210,7 @@ static void tknDestroyAttachment(TknGfx *pGfx, TknAttachment *pTknAttachment)
 void tknDestroyAttachmentPtr(void *pTknGfx, void *pAttachment)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
-    tknWaitForFrame(pGfx);
+    tknWaitForGpu(pGfx);
     tknRemoveFromHashSet(&pGfx->attachmentPtrHashSet, pAttachment);
     tknDestroyAttachment(pGfx, (TknAttachment *)pAttachment);
 }
@@ -259,10 +258,11 @@ bool tknIsTextureFormatSupported(void *pTknGfx, uint32_t textureFormat)
     }
 }
 
-// Copies the size bytes of data, or zeros if data is NULL, to the width x height rectangle at x, y
+// Copies the size bytes of data, or zeros if data is NULL, to the width x height rectangle at x, y: an upload
 static void tknWriteTexture(TknGfx *pGfx, TknAttachment *pTknAttachment, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void *data, uint32_t size)
 {
-    void *pMappedData = tknGetStagingData(pGfx, size);
+    VkDeviceSize stagingOffset;
+    void *pMappedData = tknAllocateStaging(pGfx, size, &stagingOffset);
     if (NULL == data)
     {
         memset(pMappedData, 0, size);
@@ -271,10 +271,10 @@ static void tknWriteTexture(TknGfx *pGfx, TknAttachment *pTknAttachment, uint32_
     {
         memcpy(pMappedData, data, size);
     }
-    VkCommandBuffer vkCommandBuffer = tknBeginSingleTimeCommands(pGfx);
+    VkCommandBuffer vkCommandBuffer = tknGetUploadCommandBuffer(pGfx);
     tknTransitionAttachment(vkCommandBuffer, pTknAttachment, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy vkBufferImageCopy = {
-        .bufferOffset = 0,
+        .bufferOffset = stagingOffset,
         .bufferRowLength = 0, // Rows without padding
         .bufferImageHeight = 0,
         .imageSubresource = {
@@ -288,7 +288,6 @@ static void tknWriteTexture(TknGfx *pGfx, TknAttachment *pTknAttachment, uint32_
     };
     vkCmdCopyBufferToImage(vkCommandBuffer, pGfx->stagingBuffer.vkBuffer, pTknAttachment->vkImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &vkBufferImageCopy);
     tknTransitionAttachment(vkCommandBuffer, pTknAttachment, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    tknEndSingleTimeCommands(pGfx, vkCommandBuffer);
 }
 
 // The bytes of the blocks of a width x height rectangle, which is of whole blocks
@@ -320,7 +319,7 @@ void *tknCreateTexturePtr(void *pTknGfx, uint32_t textureFormat, uint32_t width,
 void tknDestroyTexturePtr(void *pTknGfx, void *pTexture)
 {
     TknGfx *pGfx = (TknGfx *)pTknGfx;
-    tknWaitForFrame(pGfx);
+    tknWaitForGpu(pGfx);
     tknDestroyAttachment(pGfx, (TknAttachment *)pTexture);
 }
 
