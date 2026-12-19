@@ -35,7 +35,7 @@
 /* Begin PBXFileReference section */
 		A1C0DE012F00000000000011 /* libTknGfx.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libTknGfx.a; path = ../build/tknGfx/libTknGfx.a; sourceTree = "<group>"; };
 		A1C0DE012F00000000000012 /* libTickernelLua.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libTickernelLua.a; path = ../build/lua/libTickernelLua.a; sourceTree = "<group>"; };
-		A1C0DE012F00000000000013 /* libfreetype.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libfreetype.a; path = ../build/tknGfx/freetype/libfreetype.a; sourceTree = "<group>"; };
+		A1C0DE012F00000000000013 /* libfreetype.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libfreetype.a; path = ../build/lua/freetype/libfreetype.a; sourceTree = "<group>"; };
 		DE6CC0952D39397000D80E9A /* osx.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = osx.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DE6CC33A2D3950F500D80E9A /* libvulkan.1.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libvulkan.1.dylib; path = ../../../../../../usr/local/lib/libvulkan.1.dylib; sourceTree = "<group>"; };
 		DE6CC33B2D3950F500D80E9A /* libvulkan.1.3.296.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libvulkan.1.3.296.dylib; path = ../../../../../../usr/local/lib/libvulkan.1.3.296.dylib; sourceTree = "<group>"; };
@@ -56,7 +56,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# Builds tknGfx (Vulkan) and TickernelLua into ../build and compiles assets/wgslShaders to assets/spvShaders\nexport PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"\nset -e\ncmake -S \"$SRCROOT/..\" -B \"$SRCROOT/../build\" -DCMAKE_BUILD_TYPE=$CONFIGURATION -DCMAKE_OSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET\ncmake --build \"$SRCROOT/../build\"\n";
+			shellScript = "# Builds tknGfx (Vulkan) and TickernelLua into ../build and compiles assets/wgslShaders to assets/spvShaders\nexport PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"\n# Built as from a shell: with Xcode's SDKROOT, clang leaves out /usr/local/include, where the Vulkan headers are\nunset SDKROOT\nset -e\ncmake -S \"$SRCROOT/..\" -B \"$SRCROOT/../build\" -DCMAKE_BUILD_TYPE=$CONFIGURATION -DCMAKE_OSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET\ncmake --build \"$SRCROOT/../build\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -384,7 +384,7 @@
 					/usr/local/lib,
 					"$(SRCROOT)/../build/tknGfx",
 					"$(SRCROOT)/../build/lua",
-					"$(SRCROOT)/../build/tknGfx/freetype",
+					"$(SRCROOT)/../build/lua/freetype",
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tickernel.osx;
@@ -427,7 +427,7 @@
 					/usr/local/lib,
 					"$(SRCROOT)/../build/tknGfx",
 					"$(SRCROOT)/../build/lua",
-					"$(SRCROOT)/../build/tknGfx/freetype",
+					"$(SRCROOT)/../build/lua/freetype",
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.tickernel.osx;

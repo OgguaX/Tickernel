@@ -45,7 +45,7 @@ addToLibrary({
         ];
         const keyCodes = new Map(codes.map((code, keyCode) => [code, keyCode]));
         // The keys whose default the page would act on: Lua acts on them, unless the IME composes with them
-        const ownKeys = new Set(['Enter', 'NumpadEnter', 'Tab', 'Backspace', 'Space', 'ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'PageUp', 'PageDown', 'Home', 'End']);
+        const ownKeys = new Set(['Enter', 'NumpadEnter', 'Tab', 'Backspace', 'ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'PageUp', 'PageDown', 'Home', 'End']);
         const onKey = (event, isDown) => {
             const keyCode = keyCodes.get(event.code);
             if (keyCode === undefined) return;

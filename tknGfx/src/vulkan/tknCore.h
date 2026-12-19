@@ -6,7 +6,7 @@
 #include <string.h>
 #include "tknGfx.h"
 
-// The C every platform of tknGfx compiles (src/*.c): what Tickernel main's tknCore is, and the fonts (tknFont.c)
+// What Tickernel main's tknCore is: the asserts, the allocations and the collections of the Vulkan backend
 
 void tknAssert(bool condition, const char *format, ...);
 // Every allocation goes through these, so a custom allocator can replace them in one place

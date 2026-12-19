@@ -123,5 +123,5 @@
         "tknfont.h": "c",
         "ftheader.h": "c"
     },
-    "cmake.sourceDirectory": "/Users/oggua/Documents/GitHub/Tickernel"
+    "cmake.sourceDirectory": "${workspaceFolder}"
 }

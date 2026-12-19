@@ -106,8 +106,8 @@ end
 local function getGlyph(font, code)
     local glyph = font.glyphs[code]
     if glyph == nil then
-        local hasLoaded, x, y, width, height, bearingX, bearingY, advance = tkn.tknLoadChar(font.pFont, code)
-        if hasLoaded == nil then
+        local pChar, hasLoaded, x, y, width, height, bearingX, bearingY, advance = tkn.tknLoadChar(font.pFont, code)
+        if pChar == nil then
             glyph = false
         else
             if not hasLoaded then
